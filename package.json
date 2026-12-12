@@ -1,0 +1,23 @@
+{
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "pg": "^8.23.1",
+    "vite": "^8.4.2"
+  },
+  "name": "sanek",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base=./",
+    "preview": "vite preview",
+    "start": "node setup.mjs && vite --open",
+    "setup": "node setup.mjs",
+    "test": "node test.mjs",
+    "demo": "vite --mode demo --port 5187",
+    "lan": "vite build --mode lan --outDir lan-dist && node lan.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.14",
+    "playwright": "^1.66.0"
+  }
+}
