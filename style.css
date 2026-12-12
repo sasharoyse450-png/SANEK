@@ -1694,3 +1694,74 @@ dialog.admin41 {
     width: 100%;
   }
 }
+
+.gallery5 {
+  display: block;
+  width: 100%;
+  margin: 12px auto;
+  border-radius: 20px;
+  touch-action: none;
+}
+.archive5 {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.thread[data-wall='1'] {
+  background: radial-gradient(at 15% 10%, #136760, transparent 65%), #242049;
+}
+.thread[data-wall='2'] {
+  background: radial-gradient(at 80% 90%, #aa493f, transparent 75%), #381d45;
+}
+.thread[data-wall='3'] {
+  background: linear-gradient(145deg, #136590, #0b1842);
+}
+.tone1 {
+  color: var(--accent);
+}
+.tone2 {
+  color: #23bb94;
+}
+.tone3 {
+  color: #ff7098;
+}
+.tone4 {
+  color: #48aafa;
+}
+dialog[open],
+.thread > header,
+.adtabs {
+  backdrop-filter: blur(24px) saturate(145%);
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .thread[data-wall] #history {
+    animation: appear5 0.24s ease-out;
+  }
+  @keyframes appear5 {
+    from {
+      opacity: 0;
+      transform: translateY(7px);
+    }
+  }
+}
+
+#call5 {
+  position: fixed;
+  z-index: 900;
+  right: 12px;
+  bottom: 12px;
+  background: var(--panel);
+  padding: 16px;
+  border: 1px solid var(--stroke);
+  border-radius: 22px;
+  width: min(380px, 94vw);
+  box-shadow: 0 12px 42px #0006;
+}
+#call5 video {
+  width: 100%;
+  max-height: 40vh;
+}
+#call5 small {
+  display: block;
+  color: var(--accent);
+}

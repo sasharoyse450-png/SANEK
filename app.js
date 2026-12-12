@@ -275,6 +275,15 @@ function endLocalSession() {
   location.replace(location.pathname)
 }
 actions.logout = async () => {
+  if (!demo && navigator.serviceWorker) {
+    try {
+      const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription()
+      if (sub) {
+        await sub.unsubscribe()
+        await rpc('push5', { sub: sub.toJSON(), enabled: false })
+      }
+    } catch {}
+  }
   if (!demo) await data(db.auth.signOut({ scope: 'local' }))
   if (!signingOut) endLocalSession()
 }
@@ -306,7 +315,9 @@ async function start() {
   const own = await rpc('person_card', { target: me })
   if (!own) return auth('profile')
   profiles.set(me, own)
+  if (!(await gate5())) return
   await init4()
+  setInterval(poll5, 4000)
   book = await rpc('notebook')
   shell()
   await refresh(true)
@@ -644,6 +655,8 @@ function resetChat(id) {
   if (current && !edit) drafts.set(current, $('#input').value)
   if (forcedChat?.id !== id) forcedChat = null
   current = id
+  topic5 = ''
+  wallpaper5(id)
   messages = []
   reply = edit = upload = requestId = null
   more = later = false
@@ -792,7 +805,7 @@ function bubble(m, prev, r) {
   const checks = mine && r.peer ? I(r.receipt >= m.id ? 'CheckCheck' : 'Check', 16) : ''
   const author =
     show && !grouped
-      ? `<button class="by hue${color(name(m.sender))}" ${act('profile', m.sender)}>${E(name(m.sender))} <small>${E(nick(m.sender))}${mark4(m.sender)}</small></button>`
+      ? `<button class="by hue${color(name(m.sender))}" ${act('profile', m.sender)}>${E(name(m.sender))} <small>${E(nick(m.sender))}${mark4(m.sender)}${badge5(m.sender)}</small></button>`
       : ''
   const quote = m.parent
     ? `<button class="quote" ${act('jump', m.parent)} ${m.quote ? '' : 'disabled'}><b>${m.quote ? E(name(m.quote_author)) : 'Сообщение недоступно'}</b><small>${E(preview4(m.quote))}</small></button>`
@@ -815,7 +828,7 @@ function bubble(m, prev, r) {
     .join('')
   return `<div class="msg ${mine ? 'mine' : ''} ${grouped ? 'grouped' : ''}" data-mid="${m.id}">
  ${show ? `<div class="avSlot">${grouped ? '' : `<button ${act('profile', m.sender)}>${avatar(m.sender)}</button>`}</div>` : ''}
- <article>${author}${m.copied ? '<small class="fwd">' + I('Forward', 14) + ' Переслано</small>' : ''}${quote}${img}${attachment(m)}<div class="body">${text}${poll(m)}<time title="${E(new Date(m.sent).toLocaleString('ru'))}">${m.edited ? 'изм. ' : ''}${time(m.sent)} ${checks}</time></div>${reacts ? '<div class="reactions">' + reacts + '</div>' : ''}</article>
+ <article>${m.official5 ? '<strong>📢 ' + E(title(r)) + '</strong>' : ''}${author}${m.copied ? '<small class="fwd">' + I('Forward', 14) + ' Переслано</small>' : ''}${quote}${img}${attachment(m)}<div class="body">${text}${poll(m)}<time title="${E(new Date(m.sent).toLocaleString('ru'))}">${m.edited ? 'изм. ' : ''}${time(m.sent)} ${checks}</time></div>${reacts ? '<div class="reactions">' + reacts + '</div>' : ''}</article>
  <div class="tools">${btn('msgMenu', 'Ellipsis', 'Действия', m.id)}${r.writable ? btn('reply', 'Reply', 'Ответить', m.id, 'quick') : ''}</div></div>`
 }
 function paint(follow = false) {
@@ -829,9 +842,11 @@ function paint(follow = false) {
   const offset = anchor?.getBoundingClientRect().top
   const playing = $$('audio,video', log).map((a) => [a.src, a.currentTime, !a.paused])
   let html = more ? `<button class="pager" ${act('older')}>Показать предыдущие</button>` : ''
+  if (topic5) html += R4('topic5', '#' + topic5 + ' · Показать все темы', '', 'X')
   let hasSep = false
   messages.forEach((m, i) => {
-    const prev = messages[i - 1]
+    if (topic5 && !m.body.startsWith('#' + topic5 + ' ')) return
+    const prev = topic5 ? null : messages[i - 1]
     if (!prev || !sameDay(prev.sent, m.sent)) html += `<div class="day">${day(m.sent)}</div>`
     if (!hasSep && r.unread && m.id > r.seen && m.sender !== me) {
       html += '<div class="divider">Новые сообщения</div>'
@@ -989,7 +1004,7 @@ function bindInput() {
         requestId ??= uid()
         await rpc('send_post', {
           dest,
-          txt: (upload?.hidden ? '||📷|| ' : '') + (txt || upload.label),
+          txt: (topic5 ? '#' + topic5 + ' ' : '') + (upload?.hidden ? '||📷|| ' : '') + (txt || upload.label),
           request_id: requestId,
           reply: reply?.id ?? null,
           image_data: upload?.image ?? null,
@@ -1316,6 +1331,20 @@ actions.roomMenu = () => {
   popup(
     title(r),
     row('info', 'Info', r.peer ? 'Профиль' : 'Информация', r.id) +
+      (r.peer && r.writable
+        ? R4('call5', 'Аудиозвонок · тест', 'audio', 'Mic') +
+          R4('call5', 'Показать экран · тест', 'screen', 'Eye')
+        : '') +
+      (r.title && !['global', 'saved'].includes(r.kind)
+        ? (r.kind !== 'channel' ? R4('live5', 'Голосовая комната · до 5', 'voice', 'Mic') : '') +
+          (r.creator === me
+            ? R4('live5', 'Эфир экрана · до 4 зрителей', 'host', 'Eye')
+            : R4('live5', 'Смотреть эфир', 'watch', 'Eye')) +
+          R4('topics5', 'Темы чата', '', 'MessagesSquare') +
+          (r.creator === me ? R4('official5', 'От имени сообщества', '', 'Megaphone') : '')
+        : '') +
+      R4('wall5', 'Обои чата', '', 'Palette') +
+      R4('save5', 'Сохранить текст офлайн', '', 'Bookmark') +
       R4('folder4', 'В папку', '', 'Bookmark') +
       (r.title && r.kind !== 'saved' ? R4('panel4', 'Управление и @ник', r.id) : '') +
       row('lookup', 'Search', 'Поиск сообщений') +
@@ -1389,6 +1418,7 @@ actions.settings = () => {
     'Настройки',
     person(me) +
       (site4.manager ? R4('panel4', 'Администрирование', '', 'ShieldBan') : '') +
+      R4('center5', 'Центр SANEK', '', 'Orbit') +
       R4('uid41', 'Скопировать мой UID', '', 'Copy') +
       R4('sessions4', 'Устройства', '', 'LockKeyhole') +
       R4('queue4', 'Отложенные', '', 'Calendar') +
@@ -1433,8 +1463,8 @@ actions.profile = async (id) => {
     self = id === me
   popup(
     self ? 'Мой профиль' : 'Профиль',
-    `<div class="identity">${avatar(id)}<h2>${E(p.display_name)}${mark4(id)}</h2><small>${E(nick(id))}</small></div>
- ${self ? '' : R4('report4', 'Пожаловаться', id, 'ShieldBan')}<div class="vote">${[1, -1].map((v, i) => `<button class="${r.mine === v ? 'selected' : ''}" ${act('vote', id + ':' + (r.mine === v ? 0 : v))} ${self ? 'disabled' : ''}>${I(i ? 'ThumbsDown' : 'ThumbsUp', 19)} ${i ? r.dislikes : r.likes}</button>`).join('')}</div>
+    `<div class="identity">${avatar(id)}<h2>${E(p.display_name)}${mark4(id)}${badge5(id)}</h2><small>${E(nick(id))}</small></div>
+ ${R4('gallery5', 'ID, фотографии и музыка', id, 'Music2')}${self ? '' : R4('report4', 'Пожаловаться', id, 'ShieldBan')}<div class="vote">${[1, -1].map((v, i) => `<button class="${r.mine === v ? 'selected' : ''}" ${act('vote', id + ':' + (r.mine === v ? 0 : v))} ${self ? 'disabled' : ''}>${I(i ? 'ThumbsDown' : 'ThumbsUp', 19)} ${i ? r.dislikes : r.likes}</button>`).join('')}</div>
  ${p.bio ? `<p class="about">${E(p.bio)}</p>` : ''}
  ${p.birth ? `<p class="birth">${I('Calendar', 17)} ${p.birth.split('-').reverse().join('.')} ${!p.visible ? '· только вы' : ''}</p>` : ''}
  ${self ? primary('editProfile', 'Изменить профиль') + row('black', 'ShieldBan', 'Чёрный список') : (p.blocked ? '' : primary('dm', 'Написать', id)) + row(p.blocked ? 'unblock' : 'block', 'Ban', p.blocked ? 'Разблокировать' : 'В чёрный список', id, p.blocked ? '' : 'danger')}`,
@@ -1822,7 +1852,8 @@ actions.attach = () => {
   const r = room()
   popup(
     'Вложение',
-    row('pick', 'Paperclip', 'Фото или файл') +
+    R4('album5', 'Несколько фото и рисунки', '', 'Image') +
+      row('pick', 'Paperclip', 'Фото или файл') +
       (upload?.image ? R4('blur4', 'Переключить спойлер фото', '', 'Info') : '') +
       R4('video4', 'Видеокружок · до 20 секунд', '', 'Globe2') +
       R4('stickers4', 'Стикеры', '', 'ThumbsUp') +
@@ -1903,9 +1934,21 @@ if (invite4) sessionStorage.setItem('invite4', invite4)
 async function init4() {
   site4 = await ctl4('status')
   verified4 = await ctl4('verified')
+  let sessions5 = demo ? [] : await ext4('sessions').catch(() => [])
   const tick = async () => {
+    if (!demo) {
+      const recent = await ext4('sessions').catch(() => null)
+      if (recent) {
+        if (recent.some((s) => !sessions5.some((t) => t.created === s.created)))
+          info('Новый вход в аккаунт. Проверьте раздел «Устройства»')
+        sessions5 = recent
+      }
+    }
     try {
       await rpc('tick4')
+      const fresh = await hub('config')
+      if (!site4.manager && Date.parse(fresh.paused) > Date.now()) location.reload()
+      config5 = fresh
       verified4 = await ctl4('verified')
     } catch {}
   }
@@ -1987,7 +2030,9 @@ actions.admin41 = async (tab) => {
     `<div><small>${I(ico, 16)}${label}</small><strong>${Number(value).toLocaleString('ru')}</strong></div>`
   let body = ''
   if (adminTab === 'home') {
-    body = `<section class="adstats">${card('Пользователи', d.users, 'Users')}${card('Онлайн ≈', d.online, 'Globe2')}${card('Новые за сутки', d.fresh, 'UserPlus')}${card('Сообщения', d.posts, 'MessageCircle')}${card('За сутки', d.today, 'Send')}${card('Чаты', d.rooms, 'MessagesSquare')}</section>
+    body =
+      R4('center5', 'Сайт и поддержка', '', 'Settings2') +
+      `<section class="adstats">${card('Пользователи', d.users, 'Users')}${card('Онлайн ≈', d.online, 'Globe2')}${card('Новые за сутки', d.fresh, 'UserPlus')}${card('Сообщения', d.posts, 'MessageCircle')}${card('За сутки', d.today, 'Send')}${card('Чаты', d.rooms, 'MessagesSquare')}</section>
  <div class="adline"><b>Последние жалобы</b>${button('admin41', 'Все жалобы', 'flags')}</div>${flags.slice(0, 3).map(report).join('') || empty('Открытых жалоб нет')}`
   } else if (adminTab === 'flags') body = flags.map(report).join('') || empty('Все жалобы обработаны')
   else if (adminTab === 'rules')
@@ -2054,6 +2099,7 @@ actions.panel4 = async (id) => {
   let html = s.handle ? code4('@' + s.handle) : ''
   if (s.owner)
     html +=
+      R4('owners5', 'Владельцы', dest) +
       R4('handle4', 'Изменить @ник', dest, 'Pencil') +
       R4('slow4', 'Медленный режим · ' + s.slow + ' с', dest, 'Calendar')
   if (s.manager) {
@@ -2467,4 +2513,593 @@ actions.crypt4 = async (id) => {
   await refresh(true)
 }
 
-start().catch((e) => bootError(message(e)))
+let topic5 = ''
+actions.topics5 = () =>
+  popup(
+    'Темы в загруженных сообщениях',
+    R4('topic5', 'Все темы') +
+      R4('topic5', 'Новая тема', '+') +
+      [...new Set(messages.map((m) => m.body.match(/^#([а-яёa-z0-9_]{1,32}) /i)?.[1]).filter(Boolean))]
+        .map((t) => R4('topic5', '#' + t, t))
+        .join(''),
+  )
+actions.topic5 = (v) => {
+  if (v === '+') v = prompt('Имя темы без пробелов')
+  if (v === null) return
+  if (v && !/^[а-яёa-z0-9_]{1,32}$/i.test(v)) return info('До 32 букв, цифр или _')
+  topic5 = v
+  modal.close()
+  paint()
+}
+actions.official5 = async () => {
+  const dest = current,
+    val = prompt('Текст публикации от имени сообщества. Автор остаётся виден.')
+  if (!val) return
+  await hub('official', { dest, val })
+  modal.close()
+  await refresh(true)
+}
+actions.privacy5 = async (val) => {
+  await hub('privacy', { val })
+  await actions.gallery5(me)
+}
+let config5 = {},
+  install5
+const hub = (op, args = {}) => rpc('hub5', { op, ...args })
+const pick5 = async () => {
+  const val = prompt('Введите @ник')?.trim().replace(/^@/, '')
+  if (!val) return
+  const id = (await ctl4('resolve', { val }))?.person
+  if (!id) throw Error('Пользователь не найден')
+  return id
+}
+const badge5 = (id) => {
+  const b = config5.badges?.[id]
+  return b ? `<b class="tone${Number(b[1])}"> · ${E(b[0])}</b>` : ''
+}
+actions.center5 = () =>
+  popup(
+    'Центр SANEK',
+    R4('help5', 'Поддержка и апелляции') +
+      R4('discover5', 'Рекомендации каналов') +
+      R4('gallery5', 'Мои фото и музыка', me) +
+      R4('push5', 'Push личных сообщений', '', 'Bell') +
+      R4('install5', 'Установить SANEK', '', 'Download') +
+      R4('archive5', 'Офлайн-копия', '', 'Bookmark') +
+      (site4.role === 'owner'
+        ? R4('options5', 'Настройки сайта') + R4('badge5', 'Название и цвет роли')
+        : ''),
+  )
+actions.options5 = async () => {
+  const val = prompt('Объявление при входе', config5.notice || '')
+  if (val === null) return
+  const n = prompt('Пауза сайта в минутах от 1 до 1440. 0 — открыть сайт', '0')
+  if (!n?.trim()) return
+  if (!Number.isInteger(+n) || +n < 0 || +n > 1440) return info('Проверьте время')
+  await hub('options', { num: +n, val })
+  location.reload()
+}
+actions.badge5 = async () => {
+  const target = await pick5()
+  if (!target) return
+  const val = prompt('Отображаемая роль до 24 символов. Пусто — удалить. Права меняются в админке.')
+  if (val === null) return
+  const n = prompt('0 обычный · 1 сиреневый · 2 зелёный · 3 розовый · 4 голубой', '1')
+  if (!n) return
+  await hub('badge', { target, val, num: +n })
+  config5 = await hub('config')
+  modal.close()
+  paint()
+}
+actions.owners5 = (id) =>
+  popup(
+    'Владение группой',
+    R4('owner5', 'Добавить совладельца', id + ':co') +
+      R4('owner5', 'Отозвать права совладельца', id + ':unco') +
+      R4('owner5', 'Передать владение', id + ':transfer') +
+      '<p>Совладелец управляет модерацией, приглашениями, ником и медленным режимом.</p>',
+  )
+actions.owner5 = async (key) => {
+  const [dest, op] = key.split(':'),
+    target = await pick5()
+  if (!target) return
+  await people([target])
+  if (
+    !confirm(
+      (op === 'transfer' ? 'Передать владение и потерять права создателя? ' : 'Изменить права? ') +
+        nick(target),
+    )
+  )
+    return
+  await hub(op, { dest, target })
+  modal.close()
+  await refresh(true)
+  info('Сохранено')
+}
+actions.help5 = async () => {
+  const rows = await hub('help')
+  popup(
+    'Поддержка',
+    primary('ticket5', 'Новое обращение или апелляция') +
+      rows
+        .map(
+          (x) =>
+            code4('#' + x.id + ' @' + x.nick + ' · ' + x.body) +
+            (x.answer
+              ? code4('Ответ · ' + x.answer)
+              : site4.manager
+                ? R4('ticket5', 'Ответить', x.id)
+                : empty('Ожидает ответа')),
+        )
+        .join(''),
+  )
+}
+actions.ticket5 = async (id) => {
+  const val = prompt(id ? 'Ответ поддержки' : 'Опишите проблему или причину апелляции. Не указывайте пароли.')
+  if (!val) return
+  await hub(id ? 'answer' : 'ask', { num: +id, val })
+  await actions.help5()
+}
+actions.discover5 = async () =>
+  popup(
+    'Популярные каналы',
+    (await hub('discover'))
+      .map((x) => R4('join', x.title + ' · ' + x.amount + ' · Подписаться', x.id, 'Megaphone'))
+      .join('') || empty('Новых каналов пока нет'),
+  )
+actions.gallery5 = async (target) => {
+  const c = await hub('card', { target })
+  if (!c) return
+  popup(
+    'Профиль № ' + c.number,
+    (c.song
+      ? code4('♫ ' + c.song) + (webAddress(c.song) ? R4('openLink', 'Открыть трек', c.song, 'Link') : '')
+      : '') +
+      (target === me
+        ? R4('privacy5', c.hidden?.[0] ? 'Показать музыку всем' : 'Скрыть музыку', 'song') +
+          R4('privacy5', c.hidden?.[1] ? 'Показать фото всем' : 'Скрыть фото', 'pics') +
+          R4('song5', 'Музыка · название или ссылка') +
+          '<input type="file" id="pic5" accept="image/jpeg,image/png,image/webp">' +
+          primary('add5', 'Добавить фото · последние пять')
+        : '') +
+      (c.pics || [])
+        .map((src, i) =>
+          safePhoto(src)
+            ? `<img class="gallery5" alt="Фото профиля" src="${src}">${target === me ? R4('remove5', 'Удалить', i + 1, 'Trash2') : ''}`
+            : '',
+        )
+        .join(''),
+  )
+}
+actions.song5 = async () => {
+  const val = prompt('Название или HTTPS-ссылка на песню. Пусто — удалить')
+  if (val === null) return
+  await hub('song', { val })
+  await actions.gallery5(me)
+}
+actions.add5 = async () => {
+  await hub('pic', { val: await encode($('#pic5').files[0], true) })
+  await actions.gallery5(me)
+}
+actions.remove5 = async (n) => {
+  await hub('removePic', { num: +n })
+  await actions.gallery5(me)
+}
+const wallpaper5 = (id) => {
+  const t = $('.thread')
+  if (t) t.dataset.wall = localStorage.getItem('wall5' + me + id) || ''
+}
+actions.wall5 = () =>
+  popup(
+    'Оформление чата',
+    ['Системное', 'Северное сияние', 'Закат', 'Океан'].map((x, i) => R4('theme5', x, i, 'Palette')).join(''),
+  )
+actions.theme5 = (n) => {
+  localStorage.setItem('wall5' + me + current, n)
+  wallpaper5(current)
+  modal.close()
+}
+actions.album5 = () =>
+  popup(
+    'Фото',
+    '<input id="files5" type="file" multiple accept="image/jpeg,image/png,image/webp"><p>До 8 фото подряд. Можно нарисовать пометки на первом снимке.</p>' +
+      R4('draw5', 'Рисовать на первом фото', '', 'Pencil') +
+      '<div id="canvas5"></div>' +
+      primary('send5', 'Отправить фотографии', current),
+  )
+actions.draw5 = async () => {
+  const f = $('#files5').files[0],
+    im = new Image()
+  im.src = await encode(f)
+  await im.decode()
+  const c = document.createElement('canvas')
+  c.width = im.width
+  c.height = im.height
+  c.className = 'gallery5'
+  $('#canvas5').replaceChildren(c)
+  const ctx = c.getContext('2d')
+  ctx.drawImage(im, 0, 0)
+  ctx.strokeStyle = '#ff365b'
+  ctx.lineWidth = Math.max(3, c.width / 120)
+  ctx.lineCap = 'round'
+  c.onpointerdown = (e) => {
+    c.setPointerCapture(e.pointerId)
+    ctx.beginPath()
+    ctx.moveTo((e.offsetX * c.width) / c.clientWidth, (e.offsetY * c.height) / c.clientHeight)
+  }
+  c.onpointermove = (e) => {
+    if (c.hasPointerCapture(e.pointerId)) {
+      ctx.lineTo((e.offsetX * c.width) / c.clientWidth, (e.offsetY * c.height) / c.clientHeight)
+      ctx.stroke()
+    }
+  }
+  $('#files5').onchange = () => c.remove()
+}
+actions.send5 = async (dest) => {
+  const files = [...$('#files5').files],
+    c = $('#canvas5 canvas')
+  if (!files.length || files.length > 8) return info('Выберите 1–8 фото')
+  if (c) files[0] = await new Promise((ok) => c.toBlob(ok, 'image/png'))
+  const pics = await Promise.all(files.map((f) => encode(f)))
+  modal.close()
+  for (const image_data of pics) await rpc('send_post', { dest, txt: '📷', request_id: uid(), image_data })
+  await refresh(true)
+}
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault()
+  install5 = e
+})
+const vapid5 = ''
+actions.push5 = async () => {
+  if (!vapid5) return info('Владелец ещё не подключил сервер уведомлений')
+  const reg = await navigator.serviceWorker?.getRegistration()
+  if (!reg?.pushManager) return info('Push недоступен в этом браузере')
+  const old = await reg.pushManager.getSubscription()
+  if (old) {
+    if (confirm('Отключить push на устройстве?')) {
+      await rpc('push5', { sub: old.toJSON(), enabled: false })
+      await old.unsubscribe()
+      info('Отключено')
+    }
+    return
+  }
+  if ((await Notification.requestPermission()) !== 'granted') return
+  const sub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: unbase4(vapid5.replaceAll('-', '+').replaceAll('_', '/')),
+  })
+  try {
+    await rpc('push5', { sub: sub.toJSON(), enabled: true })
+    info('Push включены')
+  } catch (e) {
+    await sub.unsubscribe()
+    throw e
+  }
+}
+actions.install5 = async () => {
+  if (install5) {
+    await install5.prompt()
+    install5 = null
+  } else
+    popup(
+      'Установка',
+      '<p>Открой меню Chrome или Edge и выбери установку приложения. В Safari на iPhone нажми «Поделиться» → «На экран Домой».</p>',
+    )
+}
+if (import.meta.env.PROD && 'serviceWorker' in navigator)
+  navigator.serviceWorker.register('./sw.js').catch(() => {})
+actions.archive5 = () =>
+  popup(
+    'Офлайн-копия',
+    R4('read5', 'Открыть копию') +
+      R4('erase5', 'Удалить копию', '', 'Trash2') +
+      '<p>Хранится один снимок текста на устройстве. Удалённые позже сообщения останутся в копии.</p>',
+  )
+actions.erase5 = () => {
+  localStorage.removeItem('offline5')
+  modal.close()
+}
+async function archiveKey5(salt) {
+  const pass = prompt('Пароль копии от 10 символов. Не используй пароль аккаунта.')
+  if (!pass || pass.length < 10) throw Error('Нужен пароль от 10 символов')
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, [
+    'deriveKey',
+  ])
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-256' },
+    k,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  )
+}
+actions.save5 = async () => {
+  if (!confirm('Сохранить текст загруженных сообщений на устройстве? Предыдущая копия будет заменена.'))
+    return
+  const text = messages
+    .filter((m) => !m.vanish)
+    .map((m) => name(m.sender) + ' · ' + time(m.sent) + '\n' + m.body)
+    .join('\n\n')
+    .slice(-40000)
+  const salt = crypto.getRandomValues(new Uint8Array(16)),
+    iv = crypto.getRandomValues(new Uint8Array(12)),
+    k = await archiveKey5(salt)
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(text))
+  localStorage.setItem('offline5', JSON.stringify([[...salt], [...iv], [...new Uint8Array(encrypted)]]))
+  modal.close()
+  info('Копия сохранена')
+}
+actions.read5 = async () => {
+  const raw = localStorage.getItem('offline5')
+  if (!raw) return info('Нет копии')
+  const [salt, iv, bytes] = JSON.parse(raw),
+    k = await archiveKey5(new Uint8Array(salt))
+  try {
+    popup(
+      'Офлайн',
+      `<pre class="archive5">${E(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(iv) }, k, new Uint8Array(bytes))))}</pre>`,
+    )
+  } catch {
+    info('Неверный пароль или повреждённая копия')
+  }
+}
+async function gate5() {
+  try {
+    site4 = await ctl4('status')
+  } catch (err) {
+    app.innerHTML =
+      '<div class="boot">' +
+      code4(message(err)) +
+      primary('help5', 'Поддержка и апелляция') +
+      R4('logout', 'Выйти') +
+      '</div>'
+    return false
+  }
+  config5 = await hub('config')
+  if (!site4.manager && Date.parse(config5.paused) > Date.now()) {
+    const countdown = () => {
+      const left = Math.ceil((Date.parse(config5.paused) - Date.now()) / 1000)
+      if (left <= 0) return location.reload()
+      app.innerHTML =
+        '<div class="boot">Технические работы' +
+        code4(config5.notice) +
+        code4(Math.floor(left / 60) + ' мин ' + (left % 60) + ' с') +
+        R4('logout', 'Выйти') +
+        '</div>'
+    }
+    countdown()
+    setInterval(countdown, 1000)
+    return false
+  }
+  if (config5.notice) info(config5.notice)
+  return true
+}
+
+let call5,
+  polling5 = false
+const signal5 = (c, data) =>
+  rpc('rtc5', { dest: c.room, target: c.sender, val: JSON.stringify({ ...data, key: c.key }) })
+function stop5(notify = true) {
+  const c = call5
+  if (!c) return
+  call5 = null
+  clearTimeout(c.timer)
+  c.pc?.close()
+  c.stream?.getTracks().forEach((t) => t.stop())
+  $('#call5')?.remove()
+  if (notify) signal5(c, { end: true }).catch(() => {})
+}
+actions.hang5 = () => stop5()
+function dock5(c, incoming) {
+  const el = document.createElement('div')
+  el.id = 'call5'
+  el.innerHTML = `<b>${E(nick(c.sender))} · ${c.screen ? 'Экран' : 'Аудио'}</b><small>${incoming ? 'Входящий вызов' : 'Соединение…'}</small><video autoplay playsinline controls hidden></video>${incoming ? R4('answer5', 'Принять', '', 'Check') : ''}${R4('hang5', 'Завершить', '', 'X')}`
+  document.body.append(el)
+  c.timer = setTimeout(() => {
+    if (call5 === c) stop5()
+  }, 60000)
+}
+async function connect5(c, answer) {
+  try {
+    const stream = await (c.screen && !answer
+      ? navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+      : c.screen
+        ? Promise.resolve(new MediaStream())
+        : navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: true, echoCancellation: true } }))
+    if (c !== call5) {
+      stream.getTracks().forEach((t) => t.stop())
+      return
+    }
+    c.stream = stream
+    const pc = (c.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }))
+    for (const t of stream.getTracks()) {
+      pc.addTrack(t, stream)
+      t.onended = () => {
+        if (c === call5) stop5()
+      }
+    }
+    pc.ontrack = (e) => {
+      if (c !== call5) return
+      const v = $('#call5 video')
+      v.hidden = false
+      v.srcObject = e.streams[0]
+      v.play().catch(() => info('Нажмите воспроизведение'))
+    }
+    pc.onconnectionstatechange = () => {
+      if (c !== call5) return
+      if (pc.connectionState === 'connected') {
+        clearTimeout(c.timer)
+        $('#call5 small').textContent = 'Подключено'
+      }
+      if (['failed', 'closed'].includes(pc.connectionState)) stop5()
+    }
+    if (answer) await pc.setRemoteDescription(c.offer)
+    await pc.setLocalDescription(answer ? await pc.createAnswer() : await pc.createOffer())
+    await new Promise((ok) => {
+      if (pc.iceGatheringState === 'complete') return ok()
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === 'complete') ok()
+      }
+      setTimeout(ok, 6000)
+    })
+    if (call5 === c) await signal5(c, { desc: pc.localDescription, screen: c.screen })
+  } catch (err) {
+    if (c === call5) stop5()
+    throw err
+  }
+}
+actions.call5 = async (mode) => {
+  if (call5 || live5) return info('Завершите текущий вызов')
+  const c = (call5 = { key: uid(), sender: room().peer, room: current, screen: mode === 'screen' })
+  modal.close()
+  dock5(c, false)
+  await connect5(c, false)
+}
+actions.answer5 = async () => {
+  if (!call5) return
+  $('#call5 [data-do=answer5]').remove()
+  await connect5(call5, true)
+}
+async function poll5() {
+  if (polling5 || (document.hidden && !call5)) return
+  polling5 = true
+  try {
+    for (const x of await rpc('rtc5')) {
+      const d = JSON.parse(x.data)
+      if (!live5 && !call5 && d.desc?.type === 'offer') {
+        const c = (call5 = { sender: x.sender, room: x.room, key: d.key, screen: !!d.screen, offer: d.desc })
+        dock5(c, true)
+      } else if (call5?.sender === x.sender && call5.key === d.key) {
+        if (d.end) stop5(false)
+        else if (d.desc?.type === 'answer' && call5.pc?.signalingState === 'have-local-offer')
+          await call5.pc.setRemoteDescription(d.desc)
+      }
+    }
+  } catch {
+  } finally {
+    polling5 = false
+  }
+}
+window.addEventListener('pagehide', () => stop5())
+
+let live5
+actions.leave5 = () => {
+  const l = live5
+  if (!l) return
+  live5 = null
+  clearInterval(l.timer)
+  l.stream.getTracks().forEach((t) => t.stop())
+  for (const pc of l.map.values()) pc.close()
+  $('#call5')?.remove()
+  rpc('live5', { dest: l.dest, op: 'exit' }).catch(() => {})
+}
+async function livePeer(l, id, offer) {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
+  l.map.set(id, pc)
+  for (const t of l.stream.getTracks()) pc.addTrack(t, l.stream)
+  pc.ontrack = (e) => {
+    if (l !== live5) return
+    const el = document.createElement(l.mode === 'voice' ? 'audio' : 'video')
+    el.autoplay = true
+    el.playsInline = true
+    el.controls = true
+    el.srcObject = e.streams[0]
+    el.id = 'media' + id
+    $('#media' + id)?.remove()
+    $('#call5').append(el)
+  }
+  if (offer) await pc.setRemoteDescription(offer)
+  await pc.setLocalDescription(offer ? await pc.createAnswer() : await pc.createOffer())
+  await new Promise((ok) => {
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === 'complete') ok()
+    }
+    setTimeout(ok, 4500)
+  })
+  if (l === live5 && pc === l.map.get(id))
+    await rpc('live5', { op: 'signal', dest: l.dest, target: id, val: JSON.stringify(pc.localDescription) })
+}
+async function syncLive(l) {
+  if (l.busy || l !== live5) return
+  l.busy = true
+  try {
+    const dest = l.dest,
+      peers = await rpc('live5', { op: l.mode, dest })
+    if (l !== live5) return
+    $('#liveNames').textContent = peers.map((p) => '@' + p.nick).join(' · ') || 'Ждём участников'
+    for (const [id, pc] of l.map)
+      if (!peers.some((p) => p.id === id)) {
+        pc.close()
+        l.map.delete(id)
+        $('#media' + id)?.remove()
+      }
+    for (const p of peers)
+      if (!l.map.has(p.id) && (l.mode === 'host' || (l.mode === 'voice' && me < p.id)))
+        livePeer(l, p.id).catch(() => info('Не удалось подключить участника'))
+    const rows = await rpc('live5', { op: 'get', dest })
+    if (l !== live5) return
+    for (const x of rows) {
+      const id = x.sender,
+        peer = peers.find((p) => p.id === id)
+      if (!peer) continue
+      const d = JSON.parse(x.data),
+        pc = l.map.get(id)
+      if (
+        d.type === 'offer' &&
+        ((l.mode === 'watch' && peer.mode === 'host') || (l.mode === 'voice' && id < me))
+      ) {
+        pc?.close()
+        livePeer(l, id, d).catch(() => info('Ошибка подключения'))
+      }
+      if (d.type === 'answer' && pc?.signalingState === 'have-local-offer') await pc.setRemoteDescription(d)
+    }
+  } catch (e) {
+    if (l === live5) {
+      actions.leave5()
+      fail(e)
+    }
+  } finally {
+    l.busy = false
+  }
+}
+actions.live5 = async (mode) => {
+  if (call5 || live5) return info('Завершите текущий сеанс')
+  const dest = current
+  modal.close()
+  const stream =
+    mode === 'voice'
+      ? await navigator.mediaDevices.getUserMedia({
+          audio: { noiseSuppression: true, echoCancellation: true },
+        })
+      : mode === 'host'
+        ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+        : new MediaStream()
+  if (call5 || live5 || dest !== current) {
+    stream.getTracks().forEach((t) => t.stop())
+    return
+  }
+  const l = (live5 = { mode, dest, stream, map: new Map() })
+  stream.getTracks().forEach(
+    (t) =>
+      (t.onended = () => {
+        if (l === live5) actions.leave5()
+      }),
+  )
+  const el = document.createElement('div')
+  el.id = 'call5'
+  el.innerHTML =
+    '<b>' +
+    E(title(room())) +
+    ' · ' +
+    (mode === 'voice' ? 'Голосовая комната' : 'Эфир') +
+    '</b><small id="liveNames"></small>' +
+    R4('leave5', 'Завершить', '', 'X')
+  document.body.append(el)
+  l.timer = setInterval(() => syncLive(l), 3000)
+  await syncLive(l)
+}
+window.addEventListener('pagehide', actions.leave5)
+
+if (!navigator.onLine && localStorage.getItem('offline5'))
+  app.innerHTML = '<div class="boot">SANEK · Офлайн' + primary('read5', 'Открыть копию') + '</div>'
+else start().catch((e) => bootError(message(e)))

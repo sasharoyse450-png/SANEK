@@ -25,6 +25,7 @@ export default defineConfig(({ mode, command }) => {
           const policy = [
             "default-src 'none'",
             "base-uri 'none'",
+            "manifest-src 'self'",
             "object-src 'none'",
             "frame-src 'none'",
             "form-action 'self'",
@@ -34,7 +35,7 @@ export default defineConfig(({ mode, command }) => {
             "font-src 'self'",
             "img-src 'self' data: blob:",
             'media-src blob:',
-            "worker-src 'none'",
+            "worker-src 'self'",
             "connect-src 'self' " + origin + ' ' + origin.replace('https:', 'wss:'),
           ].join('; ')
           return html.replace(
@@ -45,8 +46,34 @@ export default defineConfig(({ mode, command }) => {
       },
       {
         name: 'license-notices',
+        transformIndexHtml: {
+          order: 'post',
+          handler(html) {
+            return html.replace('<title>', '<link rel="manifest" href="./sanek.webmanifest"><title>')
+          },
+        },
         apply: 'build',
-        generateBundle() {
+        generateBundle(_, bundle) {
+          for (const fileName of ['sanek.webmanifest', '192.png', '512.png'])
+            this.emitFile({ type: 'asset', fileName, source: readFileSync(fileName) })
+          const files = [
+            './',
+            './index.html',
+            './sanek.webmanifest',
+            './192.png',
+            './512.png',
+            ...Object.keys(bundle)
+              .filter((x) => x.startsWith('assets/'))
+              .map((x) => './' + x),
+          ]
+          this.emitFile({
+            type: 'asset',
+            fileName: 'sw.js',
+            source: readFileSync('worker.js', 'utf8')
+              .replace('FILES_HERE', JSON.stringify(files))
+              .replace('VERSION_HERE', String(Date.now())),
+          })
+
           const libs = ['@fontsource-variable/manrope', 'lucide', '@supabase/supabase-js']
           const source = libs
             .map((name) => name + '\n' + readFileSync('node_modules/' + name + '/LICENSE', 'utf8'))
@@ -57,4 +84,3 @@ export default defineConfig(({ mode, command }) => {
     ],
   }
 })
-

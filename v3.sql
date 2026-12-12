@@ -1,5 +1,6 @@
--- SANEK 4. Run this file only, on top of schema.sql + upgrade.sql.
+-- SANEK 5. Run this file only, on top of schema.sql + upgrade.sql.
 begin;
+alter table public.messages add column if not exists official5 boolean default false;
 alter table public.messages add column if not exists vanish timestamptz;
 do $$ begin
  if to_regclass('public.cleared') is null then raise exception 'Сначала выполните upgrade.sql (SANEK 2)'; end if;
@@ -290,7 +291,7 @@ create or replace function public.timeline(dest uuid,older bigint default null,n
  )
  select coalesce(jsonb_agg(to_jsonb(t) order by t.id),'[]'::jsonb) from (
  select m.id,m.body,m.sender,m.sent,(m.photo is not null) has_photo,m.edited,m.copied,m.parent,m.nonce,
- m.choices,m.ended,m.vanish,
+ m.choices,m.ended,m.vanish,m.official5,
  case when m.choices is not null then (select jsonb_agg(to_jsonb(totals)) from
  (select b.choice,count(*) n,bool_or(b.person=auth.uid()) mine from public.ballots b where b.message=m.id group by b.choice) totals) end totals,
  a.filename,a.bytes,a.format,q.sender quote_author,left(q.body,150) quote,
@@ -538,6 +539,50 @@ create trigger check4 before insert or update of members,handle on public.rooms 
 drop trigger if exists check4 on public.profiles;
 create trigger check4 before insert or update of nick on public.profiles for each row execute function sanek_private.check4();
 
+alter table public.profiles add column if not exists number5 bigint generated always as identity;
+create unique index if not exists number5 on public.profiles(number5);
+create table if not exists sanek_private.cards5(person uuid primary key references public.profiles on delete cascade, song text, pics text[] default '{}', badge text, color int default 0);
+alter table sanek_private.cards5 add column if not exists hide_song boolean default false,add column if not exists hide_pics boolean default false;
+create table if not exists sanek_private.help5(id bigint generated always as identity primary key, person uuid, body text,answer text,created timestamptz default now());
+create table if not exists sanek_private.options5(id int primary key,paused timestamptz,notice text);
+insert into sanek_private.options5 values(1,null,'') on conflict do nothing;
+create table if not exists sanek_private.peers5(dest uuid references public.rooms on delete cascade,person uuid references public.profiles on delete cascade,primary key(dest,person));
+revoke all on all tables in schema sanek_private from anon,authenticated,public;
+create or replace function public.hub5(op text,dest uuid default null,target uuid default null,val text default '',num bigint default 0) returns jsonb language plpgsql security definer set search_path='' as $$
+declare u uuid:=auth.uid(); boss boolean; staff boolean; r public.rooms; blocked boolean; result jsonb;
+begin
+if u is null or not exists(select from public.profiles where id=u) then raise exception 'Войдите';end if;
+select exists(select from sanek_private.staff where person=u and role='owner'),exists(select from sanek_private.staff where person=u and role<>'user') into boss,staff;
+blocked:=not public.allowed4(null,false);
+if op='help' then return coalesce((select jsonb_agg(to_jsonb(t)) from (select h.*,p.nick from sanek_private.help5 h join public.profiles p on p.id=h.person where h.person=u or staff and not blocked order by (h.answer is null) desc,h.id desc limit 60)t),'[]');
+elsif op='ask' and length(trim(val)) between 3 and 1000 then perform sanek_private.consume(u,'ticket',3600,4);insert into sanek_private.help5(person,body) values(u,val);return 'true';
+elsif blocked then raise exception 'Нет доступа';end if;
+if op='config' then return (select to_jsonb(o)||jsonb_build_object('badges',(select jsonb_object_agg(person,jsonb_build_array(badge,color)) from sanek_private.cards5 where badge is not null)) from sanek_private.options5 o);
+elsif op='options' and boss and num between 0 and 1440 then update sanek_private.options5 set notice=left(val,200),paused=case when num>0 then now()+make_interval(mins=>num::int) end;
+elsif op='answer' and staff and length(trim(val)) between 1 and 1000 then update sanek_private.help5 set answer=val where id=num and answer is null;
+elsif op='badge' and boss and num between 0 and 4 then insert into sanek_private.cards5(person,badge,color) values(target,nullif(left(trim(val),24),''),num) on conflict(person) do update set badge=excluded.badge,color=excluded.color;
+elsif op='card' then return (select jsonb_build_object('number',p.number5,'song',case when u=target or not c.hide_song then c.song end,'pics',case when u=target or not c.hide_pics then c.pics end,'hidden',case when u=target then jsonb_build_array(c.hide_song,c.hide_pics) end) from public.profiles p left join sanek_private.cards5 c on c.person=p.id where p.id=target);
+elsif op='privacy' and val in ('pics','song') then
+ insert into sanek_private.cards5(person) values(u) on conflict do nothing;
+ update sanek_private.cards5 set hide_pics=case when val='pics' then not hide_pics else hide_pics end,hide_song=case when val='song' then not hide_song else hide_song end where person=u;
+elsif op='official' and length(trim(val)) between 1 and 4000 and public.can_send(dest) and exists(select from public.rooms where id=dest and creator=u and title is not null and kind not in ('global','saved')) then
+ insert into public.messages(room,sender,body,official5) values(dest,u,val,true);
+elsif op='song' and public.allowed4(null,true) then insert into sanek_private.cards5(person,song) values(u,left(val,300)) on conflict(person) do update set song=excluded.song;
+elsif op='pic' and public.allowed4(null,true) and length(val)<=60000 and val ~ '^data:image/webp;base64,[a-zA-Z0-9+/]+=*$' then insert into sanek_private.cards5 as c(person,pics) values(u,array[val]) on conflict(person) do update set pics=array_prepend(val,c.pics[1:4]);
+elsif op='removePic' then update sanek_private.cards5 set pics=array_remove(pics,pics[num::int]) where person=u;
+elsif op='discover' then return coalesce((select jsonb_agg(to_jsonb(t)) from (select id,title,handle,cardinality(members) amount from public.rooms where kind='channel' and not u=any(members) and public.allowed4(id,false) order by cardinality(members) desc,updated_at desc limit 30)t),'[]');
+else
+select * into r from public.rooms where id=dest and creator=u and title is not null and kind not in ('global','saved') and public.allowed4(id,true) for update;
+if not found or target=u or not coalesce(target=any(r.members),false) then raise exception 'Нужен другой участник и права создателя';end if;
+if op='transfer' then update public.rooms set creator=target where id=dest;delete from sanek_private.peers5 p where p.dest=r.id and person=target;
+elsif op='co' then insert into sanek_private.peers5 values(dest,target) on conflict do nothing;
+elsif op='unco' then delete from sanek_private.peers5 p where p.dest=r.id and person=target;
+else raise exception 'Недоступно';end if;
+end if;return 'true';end $$;
+revoke all on function public.hub5(text,uuid,uuid,text,bigint) from public,anon;
+grant execute on function public.hub5(text,uuid,uuid,text,bigint) to authenticated;
+
+
 create or replace function public.control4(op text,dest uuid default null,target uuid default null,val text default '',extra int default 0,mid bigint default null)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare u uuid:=auth.uid(); z uuid:='00000000-0000-0000-0000-000000000000'; sc uuid:=coalesce(dest,z); r public.rooms; role4 text; tr text; boss boolean; manager boolean; member boolean; k uuid; l sanek_private.links; result jsonb;
@@ -548,7 +593,7 @@ begin
  select coalesce((select role from sanek_private.staff where person=target),'user') into tr;
  select * into r from public.rooms where id=dest;
  member:=coalesce((r.kind='global' or u=any(r.members)) and public.allowed4(dest,false),false);
- boss:=coalesce(r.creator=u and r.title is not null and r.kind not in ('global','saved') and member,false);
+ boss:=coalesce((r.creator=u or exists(select from sanek_private.peers5 p where p.dest=r.id and p.person=u)) and r.title is not null and r.kind not in ('global','saved') and member,false);
  manager:=case when dest is null then role4 in ('owner','admin','mod') else boss or (member and exists(select from sanek_private.sanctions where person=u and scope=dest and kind='admin' and until_at>now())) end;
  if op='status' then return jsonb_build_object('role',role4,'manager',manager,'owner',boss,'handle',case when member then r.handle end,'slow',case when member then r.slow end);
  elsif op='verified' then return coalesce((select jsonb_agg(person) from sanek_private.staff where verified),'[]');
@@ -693,6 +738,81 @@ create or replace function public.can_send(dest uuid) returns boolean language s
  and (kind<>'channel' or creator=auth.uid())
  and (title is not null or not exists(select from public.blocks b where b.owner=any(r.members) and b.target=any(r.members))))
 $fn$;
+create table if not exists sanek_private.rtc5(id bigint generated always as identity,room uuid,sender uuid,recipient uuid,data text,created timestamptz default now());
+revoke all on sanek_private.rtc5 from public,anon,authenticated;
+create index if not exists rtc_recipient5 on sanek_private.rtc5(recipient,created);
+create or replace function public.rtc5(dest uuid default null,target uuid default null,val text default '') returns jsonb language plpgsql security definer set search_path='' as $$
+declare u uuid:=auth.uid();result jsonb;
+begin
+if u is null or not public.allowed4(null,true) then return '[]';end if;
+if target is not null then
+if length(val)>50000 or not exists(select from public.rooms r where r.id=dest and r.title is null and u=any(r.members) and target=any(r.members) and u<>target and public.can_send(dest)) then raise exception 'Недоступно';end if;
+perform sanek_private.consume(u,'rtc',60,90);
+delete from sanek_private.rtc5 where created<now()-interval '2 minutes';
+insert into sanek_private.rtc5(room,sender,recipient,data) values(dest,u,target,val);
+return 'true';
+end if;
+with delivered as (delete from sanek_private.rtc5 where recipient=u and exists(select from public.rooms r where r.id=room and r.title is null) returning *) select jsonb_agg(to_jsonb(d) order by d.id) into result from delivered d where d.created>now()-interval '60 seconds' and public.can_send(d.room);
+return coalesce(result,'[]');end $$;
+revoke all on function public.rtc5(uuid,uuid,text) from public,anon;
+grant execute on function public.rtc5(uuid,uuid,text) to authenticated;
+
+
+revoke insert on public.messages from authenticated;
+grant insert(room,body,photo) on public.messages to authenticated;
+create table if not exists sanek_private.live5(room uuid references public.rooms on delete cascade,person uuid references public.profiles on delete cascade,mode text,seen timestamptz,primary key(room,person));
+revoke all on sanek_private.live5 from public,anon,authenticated;
+create or replace function public.live5(dest uuid,op text,target uuid default null,val text default '') returns jsonb language plpgsql security definer set search_path='' as $$
+declare u uuid:=auth.uid();r public.rooms; host boolean; result jsonb;
+begin
+select * into r from public.rooms where id=dest and title is not null and kind not in ('global','saved') and u=any(members) and public.allowed4(dest,true);
+if not found then raise exception 'Нет доступа';end if;
+host:=coalesce(u=r.creator,false);
+if op='exit' then delete from sanek_private.live5 where room=dest and person=u;return 'true';end if;
+delete from sanek_private.rtc5 where created<now()-interval '2 minutes';
+if op in ('voice','host','watch') then
+perform pg_advisory_xact_lock(hashtext(dest::text));
+delete from sanek_private.live5 where room=dest and seen<now()-interval '25 seconds';
+if op='host' and not host or op='voice' and r.kind='channel' or exists(select from sanek_private.live5 where room=dest and (mode='voice')<>(op='voice')) then raise exception 'Режим недоступен';end if;
+if op='watch' and not exists(select from sanek_private.live5 where room=dest and mode='host' and person=r.creator) then raise exception 'Нет эфира';end if;
+if (select count(*) from sanek_private.live5 where room=dest and person<>u)>=5 then raise exception 'Все 5 мест заняты';end if;
+insert into sanek_private.live5 values(dest,u,op,now()) on conflict(room,person) do update set seen=now(),mode=excluded.mode;
+return coalesce((select jsonb_agg(jsonb_build_object('id',p.id,'nick',p.nick,'mode',l.mode)) from sanek_private.live5 l join public.profiles p on p.id=l.person where l.room=dest and l.person<>u and l.person=any(r.members) and not exists(select from public.blocks b where (b.owner=u and b.target=l.person) or (b.owner=l.person and b.target=u))),'[]');
+end if;
+if op='signal' and target=any(r.members) and length(val)<50000 and not exists(select from public.blocks b where (b.owner=u and b.target=live5.target) or (b.owner=live5.target and b.target=u)) and exists(select from sanek_private.live5 a join sanek_private.live5 b on b.room=a.room where a.room=dest and a.person=u and b.person=target and least(a.seen,b.seen)>now()-interval '25 seconds' and (a.mode='voice' and b.mode='voice' or a.mode='host' and u=r.creator or b.mode='host' and target=r.creator)) then
+perform sanek_private.consume(u,'live',60,40);
+insert into sanek_private.rtc5 values(default,dest,u,target,val,now());return 'true';
+elsif op='get' then
+with q as (delete from sanek_private.rtc5 where room=dest and recipient=u returning *) select jsonb_agg(to_jsonb(q) order by q.id) into result from q where q.created>now()-interval '20 seconds';
+return coalesce(result,'[]');end if;
+raise exception 'Нет подключения';end $$;
+revoke all on function public.live5(uuid,text,uuid,text) from public,anon;
+grant execute on function public.live5(uuid,text,uuid,text) to authenticated;
+
+
+create table if not exists sanek_private.push5(endpoint text primary key,person uuid references public.profiles on delete cascade,subscription jsonb);
+create table if not exists sanek_private.jobs5(mid bigint primary key references public.messages on delete cascade,created timestamptz default now());
+revoke all on sanek_private.push5,sanek_private.jobs5 from public,anon,authenticated;
+create or replace function public.push5(sub jsonb,enabled boolean) returns void language plpgsql security definer set search_path='' as $$
+declare u uuid:=auth.uid();e text:=sub->>'endpoint';
+begin
+if u is null or length(sub::text)>4096 or e not like 'https://%' then raise exception 'Недоступно';end if;
+perform sanek_private.consume(u,'push',60,8);
+if enabled and public.allowed4(null,false) then
+insert into sanek_private.push5 as p values(e,u,sub) on conflict(endpoint) do update set subscription=excluded.subscription where p.person=u;
+if not found then raise exception 'Отпишитесь в предыдущем аккаунте';end if;
+else delete from sanek_private.push5 where endpoint=e and person=u;end if;
+end $$;
+revoke all on function public.push5(jsonb,boolean) from public,anon;
+grant execute on function public.push5(jsonb,boolean) to authenticated;
+create or replace function sanek_private.enqueue5() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+if exists(select from public.rooms r join sanek_private.push5 p on p.person=any(r.members) where r.id=new.room and r.title is null and p.person<>new.sender) then
+insert into sanek_private.jobs5(mid) values(new.id);end if;return new;
+end $$;
+drop trigger if exists enqueue5 on public.messages;
+create trigger enqueue5 after insert on public.messages for each row execute function sanek_private.enqueue5();
+
 notify pgrst,'reload schema';
 commit;
 
