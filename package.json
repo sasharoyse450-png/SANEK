@@ -1,6 +1,8 @@
 {
   "dependencies": {
+    "@fontsource-variable/manrope": "^5.2.5",
     "@supabase/supabase-js": "^2.120.0",
+    "lucide": "^0.468.0",
     "pg": "^8.23.1",
     "vite": "^8.4.2"
   },
@@ -9,12 +11,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build --base=./",
-    "preview": "vite preview",
-    "start": "node setup.mjs && vite --open",
-    "setup": "node setup.mjs",
     "test": "node test.mjs",
-    "demo": "vite --mode demo --port 5187",
-    "lan": "vite build --mode lan --outDir lan-dist && node lan.mjs"
+    "preview": "vite preview"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.3.14",

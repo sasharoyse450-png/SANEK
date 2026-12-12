@@ -1,390 +1,1680 @@
-import {createClient} from '@supabase/supabase-js'
-const url=import.meta.env.VITE_SUPABASE_URL
-const key=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
-const preview=import.meta.env.DEV&&(import.meta.env.MODE==='demo'||location.hash==='#demo')
-const recovery=location.hash.includes('type=recovery')
-const lan=import.meta.env.MODE==='lan'
-async function local(action,p={}){
- const res=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)})
- const {data,error}=await res.json()
- if(error)throw Error(error)
- return data
-}
-function localLogin(){
- app.innerHTML='<form class="card"><strong>SANEK</strong><h2>Локальная сеть</h2><input required placeholder="Код сервера"><input required pattern="[a-z0-9_]{3,24}" placeholder="Ник (a–z, 0–9, _)"><input required type="password" minlength="6" placeholder="Пароль от 6 символов"><small>Новый ник создаёт аккаунт. Используйте отдельный тестовый пароль. Соединение без HTTPS.</small><button class="primary">Войти или зарегистрироваться</button></form>'
- $('form').onsubmit=async e=>{
- e.preventDefault()
- const [code,nick,password]=e.target.elements
- await local('login',{code:code.value.trim(),nick:nick.value,password:password.value})
- location.reload()
- }
-}
-const db=lan?true:!preview&&url&&key?createClient(url,key):null
-const $=s=>document.querySelector(s), app=$('#app'), modal=$('dialog')
-const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-let timer,me='me',current='',profiles={},rooms=[],limit=60,version=0
-function notice(msg){
- let el=$('#toast')
- ;(modal.open?modal:document.body).append(el)
- el.hidden=false;el.textContent=msg;clearTimeout(timer);timer=setTimeout(()=>el.hidden=true,4500)
-}
-window.onunhandledrejection=e=>notice(e.reason.message||String(e.reason))
-async function data(query){const {data,error}=await query;if(error)throw error;return data}
-const demo=!db&&JSON.parse(localStorage.sanek||'null')||{
- rooms:[{id:'one',members:['me','anna']},{id:'two',members:['me','anna','max'],title:'Планы на выходные'}],
- messages:['Саш, привет! Как насчёт велопрогулки? 🚲','Давай! Встречаемся у парка?','Да, в субботу в 12. Я возьму кофе ☕','Кидайте сюда идеи для маршрута!'].map((body,i)=>({body,id:i,room:i===3?'two':'one',sender:['anna','me','anna','max'][i],sent:new Date(Date.now()-(5-i)*60000)}))}
-function save(){localStorage.sanek=JSON.stringify(demo)}
-function auth(profile=false){
- app.innerHTML='<form class="card"><strong>SANEK</strong><h2>'+(profile?'Ваш профиль':'Войти в мессенджер')+'</h2>'+(profile?'<input required placeholder="Имя" maxlength="40"><input required placeholder="Ник без @ (a–z, 0–9, _)" pattern="[a-z0-9_]{3,24}"><button class="primary">Продолжить</button><button type="button" id="exit">Выйти</button>':'<input required type="email" placeholder="Электронная почта"><input type="password" required minlength="8" placeholder="Пароль (от 8 символов)"><button class="primary">Войти</button><button value="signup">Зарегистрироваться</button><button type="button" id="reset">Забыли пароль?</button>')+'</form>'
- if(profile)$('#exit').onclick=logout
- else $('#reset').onclick=async()=>{
- const input=$('input[type=email]')
- if(!input.reportValidity())return
- await data(db.auth.resetPasswordForEmail(input.value.trim(),{redirectTo:location.origin+location.pathname}))
- notice('Проверьте почту для восстановления пароля')
- }
- $('form').onsubmit=async e=>{
- e.preventDefault()
- let [a,b]=e.target.elements
- if(profile){
- const {error}=await db.from('profiles').insert({id:me,nick:b.value,display_name:a.value.trim()})
- if(error)return notice(error.code==='23505'?'Ник занят':error.message)
- }else{
- const result=await data(db.auth[e.submitter.value?'signUp':'signInWithPassword']({email:a.value.trim(),password:b.value,options:{emailRedirectTo:location.origin+location.pathname}}))
- if(!result.session)return notice('Проверьте почту и подтвердите регистрацию')
- }
- location.reload()
- }
-}
-async function logout(){if(lan)await local("logout");else await data(db.auth.signOut());location.reload()}
-const name=id=>profiles[id]?.display_name||'Пользователь'
-const author=id=>profiles[id]?.nick?'@'+profiles[id].nick:name(id)
-const title=r=>r.title||name(r.members.find(x=>x!==me))
-const icon=s=>'<i>'+esc(Array.from(s)[0]?.toUpperCase()||'?')+'</i>'
-const social=!!db&&!lan
-let blocked=new Set(),archived=new Set(),photo=null
-const rpc=(fn,args={})=>data(db.rpc(fn,args))
-const other=r=>r.members.find(x=>x!==me)
-const kind=r=>({global:'Все пользователи',channel:'Канал',public_group:'Публичная группа'})[r.kind]||(r.title?'Скрытая группа':'Личный чат')
-const picture=(id)=>profiles[id]?.avatar?' <img class="avatar" alt="" src="'+profiles[id].avatar+'">':icon(name(id))
-const badge=r=>r.title?icon(r.kind==='global'?'✦':r.kind==='channel'?'#':title(r)):picture(other(r))
-function popup(html){
- if($('#toast'))document.body.append($('#toast'))
- modal.innerHTML='<button class="close" aria-label="Закрыть">×</button>'+html
- if(!modal.open)modal.showModal()
- $('.close').onclick=()=>modal.close()
-}
-async function encode(file,avatar=false){
- if(!file||!/^image\/(jpeg|png|webp)$/i.test(file.type)||file.size>12000000)throw Error('Выберите JPG, PNG или WebP до 12 МБ')
- const im=await createImageBitmap(file)
- try{
- const c=document.createElement('canvas'),s=Math.min(im.width,im.height)
- for(let size=avatar?256:1280;size>=96;size=Math.floor(size*.76)){
- const k=Math.min(1,size/Math.max(im.width,im.height))
- c.width=avatar?size:Math.max(1,Math.round(im.width*k))
- c.height=avatar?size:Math.max(1,Math.round(im.height*k))
- const ctx=c.getContext('2d')
- if(avatar)ctx.drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,size,size)
- else ctx.drawImage(im,0,0,c.width,c.height)
- const value=c.toDataURL('image/webp',.79)
- if(value.startsWith('data:image/webp;')&&value.length<=(avatar?60000:260000))return value
- }
- throw Error('Не удалось сжать фото')
- }finally{im.close()}
-}
-async function profile(id,edit=false){
- const [p,b,r]=await Promise.all([data(db.from('profiles').select('*').eq('id',id).single()),data(db.from('birthdays').select('*').eq('person',id).maybeSingle()),rpc('rating',{target:id})])
- profiles[id]=p
- const self=id===me
- popup(`<div class="person"><div id="face">${picture(id)}</div><h2>${esc(p.display_name)}</h2><small>@${esc(p.nick)}</small></div>
- <div class="actions"><button id="like" class="${r.mine===1?'active':''}">👍 ${r.likes}</button><button id="dislike" class="${r.mine===-1?'active':''}">👎 ${r.dislikes}</button></div>
- <div id="details"></div>`)
- for(const [sel,val] of [['#like',1],['#dislike',-1]]){
- $(sel).disabled=self
- $(sel).onclick=async()=>{
- await data(r.mine===val?db.from('votes').delete().eq('person',id).eq('voter',me):db.from('votes').upsert({person:id,voter:me,score:val}))
- await profile(id)
- }
- }
- if(self&&edit){
- let avatar=p.avatar
- $('#details').innerHTML=`<form id="edit"><label>Аватар<input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label><button type="button" id="removePic">Убрать аватар</button><label>Имя<input id="display" maxlength="40" required></label><label>О себе<textarea id="bio" maxlength="300"></textarea></label><label>Дата рождения<input type="date" id="dob" min="1900-01-01" max="${new Date().toISOString().slice(0,10)}"></label><label><input id="showDate" type="checkbox"> Показывать дату всем пользователям</label><button class="primary">Сохранить</button></form>`
- $('#display').value=p.display_name;$('#bio').value=p.bio||'';$('#dob').value=b?.birthday||'';$('#showDate').checked=!!b?.visible
- $('#file').onchange=async e=>{
- const form=$('#edit'),save=form.querySelector('.primary')
- save.disabled=true
- try{avatar=await encode(e.target.files[0],true);$('#face').innerHTML='<img class="avatar" src="'+avatar+'">'}finally{save.disabled=false}
- }
- $('#removePic').onclick=()=>{avatar=null;$('#face').innerHTML=icon(name(id))}
- $('#edit').onsubmit=async e=>{
- e.preventDefault()
- const values={avatar,display_name:$('#display').value.trim(),bio:$('#bio').value.trim()}
- const birth={person:id,birthday:$('#dob').value||null,visible:$('#showDate').checked}
- if(!values.display_name)return notice('Введите имя')
- await data(db.from('profiles').update(values).eq('id',id))
- await data(db.from('birthdays').upsert(birth))
- await profile(id);footer();refresh()
- }
- return
- }
- $('#details').innerHTML=`<p class="about">${esc(p.bio||'')}</p>${b?.birthday?'<p>Дата рождения · '+b.birthday.split('-').reverse().join('.')+'</p>':''}<div class="stack">${self?'<button id="editProfile">Изменить профиль</button><button id="black">Чёрный список</button>':'<button class="primary" id="dm">Написать</button><button id="block">'+(blocked.has(id)?'Разблокировать':'В чёрный список')+'</button>'}</div>`
- if(self){
- $('#editProfile').onclick=()=>profile(id,true)
- $('#black').onclick=async()=>{
- await loadPeople([...blocked])
- popup('<h2>Чёрный список</h2>'+([...blocked].map(personRow).join('')||'<p>Здесь пока никого нет</p>'))
- }
- }else{
- $('#dm').disabled=blocked.has(id)
- $('#dm').onclick=async()=>{const rid=await rpc('open_chat',{label:null,invited:[id]});modal.close();select(rid)}
- $('#block').onclick=async()=>{
- await data(blocked.has(id)?db.from('blocks').delete().eq('owner',me).eq('target',id):db.from('blocks').insert({target:id}))
- await refresh();profile(id)
- }
- }
-}
-function footer(){
- $('footer').innerHTML='<button class="row grow" id="account">'+picture(me)+'<span class="grow">'+esc(name(me))+'<small>@'+esc(profiles[me].nick)+'</small></span></button><button id="exit">Выйти</button>'
- $('#account').onclick=()=>profile(me);$('#exit').onclick=logout
-}
-async function loadPeople(ids){
- const missing=[...new Set(ids)].filter(x=>x&&!profiles[x])
- while(missing.length)for(const p of await data(db.from('profiles').select('*').in('id',missing.splice(0,60))))profiles[p.id]=p
-}
-function personRow(id){
- return '<button class="row" data-profile="'+id+'">'+picture(id)+'<span class="grow">'+esc(name(id))+'<small>@'+esc(profiles[id]?.nick||'')+'</small></span></button>'
-}
-function createSocial(){
- popup(`<h2>Создать или найти</h2><div class="stack"><select id="type"><option value="dm">Личный чат</option><option value="private">Скрытая группа</option><option value="public">Публичная группа</option><option value="channel">Канал</option></select><small id="hint"></small><input id="label" maxlength="60" placeholder="Название"><button class="primary" id="make">Создать</button><input id="nick"><div id="results"></div></div>`)
- const chosen=new Set()
- let seq=0
- async function search(){
- const n=++seq,t=$('#type').value,q=$('#nick').value.trim().toLowerCase(),out=$('#results')
- if(t==='public'||t==='channel'){
- const items=await rpc('channels',{term:q,as_group:t==='public'})
- if(n!==seq)return
- out.innerHTML=items.map(x=>`<button class="row" data-join="${x.id}"><span class="grow">${esc(x.title)}<small>Участников · ${x.subscribers}</small></span>${x.joined?'Открыть':t==='public'?'Вступить':'Подписаться'}</button>`).join('')||'Пока ничего нет'
- out.onclick=async e=>{
- const id=e.target.closest('[data-join]')?.dataset.join
- if(!id)return
- if(!items.find(x=>x.id===id).joined)await rpc('membership',{target:id,joining:true})
- modal.close();select(id)
- }
- }else{
- const people=await data(db.from('profiles').select('*').neq('id',me).like('nick',q.replace(/[^a-z0-9_]/g,'').replaceAll('_','\\_')+'%').limit(20))
- if(n!==seq)return
- out.onclick=null
- out.innerHTML=people.map(p=>{profiles[p.id]=p;return '<div class="actions">'+(t==='private'?'<input type="checkbox" value="'+p.id+'" '+(chosen.has(p.id)?'checked':'')+'>':'')+personRow(p.id)+'</div>'}).join('')||'Никого не нашли'
- }
- }
- $('#results').onchange=e=>{chosen[e.target.checked?'add':'delete'](e.target.value);$('#make').textContent='Создать · '+chosen.size}
- $('#type').onchange=()=>{
- const t=$('#type').value
- chosen.clear();$('#make').textContent='Создать'
- $('#label').hidden=$('#make').hidden=t==='dm'
- $('#hint').textContent={dm:'Нажмите на профиль, чтобы написать',private:'Только выбранные участники. Группу нельзя найти в поиске.',public:'Любой может найти группу и вступить',channel:'Писать можете только вы. Подписаться может каждый.'}[t]
- $('#nick').placeholder=['private','dm'].includes(t)?'Поиск по нику':'Поиск по названию'
- $('#nick').value='';search()
- }
- $('#type').onchange();$('#nick').oninput=search
- $('#make').onclick=async()=>{
- const t=$('#type').value,label=$('#label').value.trim()
- if(!label||t==='private'&&!chosen.size)return notice('Введите название и выберите участников для скрытой группы')
- const id=t==='private'?await rpc('open_chat',{label,invited:[...chosen]}):await rpc('create_channel',{label,as_group:t==='public'})
- modal.close();select(id)
- }
-}
-function removal(message){
- const dest=current,can=message?message.sender===me:true
- popup('<h2>Удалить '+(message?'сообщение':'чат')+'?</h2><div class="stack"><button id="only">Только у меня</button>'+(can?'<button class="danger" id="all">'+(rooms.find(r=>r.id===dest)?.title?'У всех':'У обоих')+'</button>':'')+'<button id="cancel">Отмена</button></div>')
- $('#cancel').onclick=()=>modal.close()
- async function remove(everyone){
- if(everyone&&!confirm('Удалить без возможности восстановления?'))return
- if(message)await data(everyone?db.from('messages').delete().eq('id',message.id):db.from('hidden_messages').insert({message:message.id}))
- else await rpc('clear_dm',{dest,for_all:everyone})
- modal.close();if(message)refresh(true);else select('')
- }
- $('#only').onclick=()=>remove(false)
- if(can)$('#all').onclick=()=>remove(true)
-}
-async function info(r){
- if(!r.title)return profile(other(r))
- const ids=r.members.slice(0,100)
- await loadPeople(ids)
- popup('<h2>'+esc(title(r))+'</h2><p>'+kind(r)+'</p>'+(r.kind==='global'?'<small>Общий чат всегда доступен каждому участнику SANEK.</small>':(r.kind==='channel'&&r.creator===me?'':'<button id="leave">'+(r.kind==='channel'?'Отписаться':'Выйти из группы')+'</button>')+ids.map(personRow).join('')))
- if($('#leave'))$('#leave').onclick=async()=>{
- if(!confirm('Покинуть чат? В скрытую группу вернуться самостоятельно нельзя.'))return
- await rpc('membership',{target:r.id,joining:false});modal.close();select('')
- }
-}
-function attach(){
- photo=null
- $('#attachment')?.remove()
-}
+import { createClient } from '@supabase/supabase-js'
+import { icon as I, logo, texture, night } from './visual.js'
 
-function list(){
- const q=$('#search').value.toLowerCase()
- $('nav').innerHTML=rooms.filter(r=>!archived.has(r.id)||current===r.id).filter(r=>title(r).toLowerCase().includes(q)).map(r=>'<button class="row '+(current===r.id?'active':'')+'" data-room="'+r.id+'">'+badge(r)+'<span class="grow">'+esc(title(r))+'<small>'+kind(r)+'</small></span></button>').join('')||'<p class="empty">Чатов нет. Нажмите +</p>'
+const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo'
+const url = import.meta.env.VITE_SUPABASE_URL,
+  key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+const recovering = location.hash.includes('type=recovery')
+const db = !demo && url && key ? createClient(url, key) : null
+const $ = (s, root = document) => root.querySelector(s)
+const $$ = (s, root = document) => Array.from(root.querySelectorAll(s))
+const app = $('#app'),
+  modal = $('#modal'),
+  toast = $('#toast')
+const E = (s) =>
+  String(s ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  )
+const uid = () => crypto.randomUUID()
+const actions = {}
+const act = (op, id = '') => `data-do="${op}" data-id="${E(id)}"`
+const btn = (op, ico, title, id = '', cls = '') =>
+  `<button type="button" class="icon ${cls}" ${act(op, id)} title="${E(title)}" aria-label="${E(title)}">${I(ico)}</button>`
+const row = (op, ico, label, id = '', cls = '') =>
+  `<button type="button" class="choice ${cls}" ${act(op, id)}>${I(ico, 19)}<span>${E(label)}</span></button>`
+const primary = (op, label, id = '') =>
+  `<button type="button" class="primary" ${act(op, id)}>${E(label)}</button>`
+const empty = (text) => `<p class="empty">${E(text)}</p>`
+const icons = ['❤️', '👍', '🔥', '😂', '😮', '😢', '👏', '👎']
+const onMobile = () => matchMedia('(max-width:760px)').matches
+const savedTheme = localStorage.getItem('sanek-theme')
+document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark'
+texture()
+let me,
+  book,
+  current = '',
+  profiles = new Map(),
+  rooms = [],
+  messages = [],
+  tab = 'all',
+  filter = '',
+  lastUpdate = '',
+  seq = 0
+let reply = null,
+  edit = null,
+  upload = null,
+  sending = false,
+  recording,
+  requestId,
+  more = false,
+  later = false
+let syncTimer,
+  toastTimer,
+  markTimer,
+  network = true,
+  first = true,
+  searchTerm = '',
+  forcedChat = null
+const blobs = new Map(),
+  drafts = new Map(),
+  typingTimers = new Map()
+const room = () => rooms.find((r) => r.id === current)
+const P = (id) => profiles.get(id)
+const name = (id) => P(id)?.display_name || 'Удалённый профиль'
+const nick = (id) => (P(id)?.nick ? '@' + P(id).nick : name(id))
+const title = (r) => r.title || name(r.peer)
+const kind = (r) =>
+  ({ global: 'Общий чат SANEK', public_group: 'Публичная группа', channel: 'Канал', saved: 'Ваши заметки' })[
+    r.kind
+  ] || (r.title ? 'Скрытая группа' : 'Личный чат')
+const typeIcon = (r) =>
+  ({ global: 'Globe2', public_group: 'Users', channel: 'Megaphone', saved: 'Bookmark' })[r.kind] ||
+  (r.title ? 'LockKeyhole' : 'UserRound')
+const canPin = (r) => r && (!r.title || r.creator === me)
+const time = (d) => new Date(d).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString()
+const shortDate = (d) =>
+  sameDay(d, Date.now()) ? time(d) : new Date(d).toLocaleDateString('ru', { day: 'numeric', month: 'short' })
+const day = (d) =>
+  sameDay(d, Date.now())
+    ? 'Сегодня'
+    : sameDay(d, Date.now() - 86400000)
+      ? 'Вчера'
+      : new Date(d).toLocaleDateString('ru', { day: 'numeric', month: 'long', year: 'numeric' })
+const initials = (s) =>
+  s
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => Array.from(w)[0])
+    .join('')
+    .toUpperCase()
+const color = (s) => Array.from(s || '?').reduce((n, c) => n + c.charCodeAt(0), 0) % 8
+const safePhoto = (src) => /^data:image\/webp;base64,[\w+/]+=*$/.test(src || '')
+function avatar(id, label = name(id), ico = '') {
+  const picture = P(id)?.avatar
+  return `<span class="ava tone${color(label)}">${safePhoto(picture) ? `<img src="${picture}" alt="">` : ico ? I(ico, 23) : E(initials(label))}</span>`
 }
-function select(id){
- attach();current=id;limit=60;app.classList.toggle('opened',!!id)
- $('#compose textarea').value='';$('#log').messages=[];$('#log').cache=null;$('#log').replaceChildren();refresh(true)
+const badge = (r) => (r.title ? avatar(r.id, r.title, typeIcon(r)) : avatar(r.peer))
+const person = (id) =>
+  `<button class="user" ${act('profile', id)}>${avatar(id)}<span class="grow"><b>${E(name(id))}</b><small>${E(nick(id))}</small></span></button>`
+function info(msg) {
+  ;(modal.open ? modal : document.body).append(toast)
+  toast.hidden = false
+  toast.textContent = msg
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => (toast.hidden = true), 4200)
 }
-async function refresh(bottom=false){
- const v=++version
- const state=lan?await local('list'):null
- if(lan)for(const p of state.people)profiles[p.id]=p
- const next=lan?state.rooms:db?await data(db.from('rooms').select('*').order('updated_at',{ascending:false})):demo.rooms
- if(social){
- const [blocks,cleared]=await Promise.all([data(db.from('blocks').select('target')),rpc('archived')])
- if(v!==version)return
- blocked=new Set(blocks.map(x=>x.target));archived=new Set(cleared)
- await loadPeople(next.filter(r=>!r.title).map(other))
- next.sort((a,b)=>Number(b.kind==='global')-Number(a.kind==='global'))
- }
- if(v!==version)return
- rooms=next;list()
- const room=rooms.find(r=>r.id===current)
- if(room&&archived.has(room.id)&&!bottom&&$('#log').messages?.length){current='';app.classList.remove('opened');$('#log').messages=[];return refresh(true)}
- const header=$('section header')
- const writable=room&&(!social||room.title&&(room.kind!=='channel'||room.creator===me)||!room.title&&await rpc('can_send',{dest:room.id}))
- if(v!==version)return
- $('#compose').style.display=writable?'flex':'none'
- if(!room){header.innerHTML='<div class="empty">Выберите чат или создайте новый</div>';$('#log').replaceChildren();return}
- header.innerHTML='<button class="back">←</button>'+badge(room)+'<button class="grow topic"><b>'+esc(title(room))+'</b><small>'+esc(!writable?(room.title?'Только для чтения':'Переписка заблокирована'):room.title?kind(room):'@'+profiles[other(room)]?.nick)+'</small></button>'+(social&&!room.title?'<button id="clear" title="Удалить чат">Удалить чат</button>':'')
- $('.back').onclick=()=>select('')
- if(social){
- $('.topic').onclick=()=>info(room)
- if($('#clear'))$('#clear').onclick=()=>removal(null)
- }
- const keyForLog=JSON.stringify([current,room.updated_at,limit,[...blocked]])
- if(social&&!bottom&&$('#log').cache===keyForLog)return
- const rows=lan?await local('read',{room:current,limit}):db?(await data(db.from('messages').select('*').eq('room',current).order('id',{ascending:false}).limit(limit))).reverse():demo.messages.filter(m=>m.room===current)
- if(v!==version)return
- if(social)await loadPeople(rows.map(m=>m.sender))
- if(v!==version)return
- $('#log').cache=keyForLog;$('#log').messages=rows
- const log=$('#log'),stay=log.scrollHeight-log.scrollTop-log.clientHeight<75
- const html=(db&&rows.length===limit&&limit<1000?'<button id="older">Ранее</button>':'')+rows.map(m=>'<article class="'+(m.sender===me?'mine':'')+'">'+(m.sender!==me?'<b data-profile="'+m.sender+'">'+esc(author(m.sender))+'</b>':'')+(m.photo?'<img class="shot" alt="Фото" src="'+m.photo+'">':'')+esc(m.photo&&m.body==='📷'?'':m.body)+'<time>'+new Date(m.sent).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+(social||m.sender===me?' <button title="Удалить" data-delete="'+m.id+'">×</button>':'')+'</time></article>').join('')
- if(log.innerHTML!==html)log.innerHTML=html||'<div class="empty">Напишите первое сообщение</div>'
- if(bottom||stay)log.scrollTop=log.scrollHeight
+function message(e) {
+  const s = String(e?.message || e)
+  if (/Failed to fetch|NetworkError|Load failed/.test(s))
+    return 'Нет связи с сервером. Проверьте подключение.'
+  if (/Invalid login/.test(s)) return 'Неверная почта или пароль'
+  if (/not confirmed/.test(s)) return 'Подтвердите адрес по ссылке из письма'
+  if (/already registered/.test(s)) return 'Почта уже используется'
+  if (/rate limit/.test(s)) return 'Слишком много попыток. Попробуйте позже.'
+  if (/duplicate key/.test(s)) return 'Этот ник уже занят'
+  if (/could not find the function|schema cache/i.test(s))
+    return 'База ещё не обновлена. Владельцу нужно выполнить v3.sql в Supabase.'
+  return s.slice(0, 180)
 }
-function create(){
- if($('#toast'))document.body.append($('#toast'))
- modal.innerHTML='<form><h2>Новый чат</h2><input id="label" maxlength="60" placeholder="Название для группы"><input id="nick" placeholder="Поиск по нику"><div id="results"></div><small id="count">Выберите собеседника</small><button class="primary">Открыть чат</button><button type="button" id="cancel">Отмена</button></form>'
- modal.showModal()
- $('#cancel').onclick=()=>modal.close()
- const chosen=new Set()
- async function search(){
- const q=$('#nick').value.toLowerCase().replace(/[^a-z0-9_]/g,'')
- const people=db&&!lan?(q?await data(db.from('profiles').select('*').neq('id',me).like('nick',q.replaceAll('_','\\_')+'%').limit(20)):[]):Object.values(profiles).filter(p=>p.id!==me&&p.nick.startsWith(q))
- $('#results').innerHTML=people.map(p=>'<label><input type="checkbox" value="'+p.id+'" '+(chosen.has(p.id)?'checked':'')+'> '+esc(p.display_name)+' @'+esc(p.nick)+'</label>').join('')||'Введите начало ника'
- }
- $('#nick').oninput=search;search()
- $('#results').onchange=({target:t})=>{chosen[t.checked?'add':'delete'](t.value);$('#count').textContent='Выбрано · '+chosen.size}
- $('dialog form').onsubmit=async e=>{
- e.preventDefault()
- const label=$('#label').value.trim()||null,invited=[...chosen]
- if(!chosen.size||(!label&&chosen.size>1))return notice('Выберите участников и укажите название для группы')
- let id
- if(lan)id=await local('create',{invited,label});else if(db)id=await data(db.rpc('open_chat',{invited,label}))
- else{
- id=!label&&rooms.find(r=>!r.title&&r.members.includes(invited[0]))?.id
- if(!id){id=crypto.randomUUID();demo.rooms.unshift({id,title:label,members:[me,...invited]});save()}
- }
- modal.close();select(id)
- }
+function fail(e) {
+  if (e?.name !== 'AbortError') info(message(e))
 }
-async function start(){
- if(!db&&!preview){
- app.innerHTML='<div class="card"><strong>SANEK</strong><h2>Подключение Supabase</h2><p>'+esc(__CONFIG_ERROR__)+'</p><small>Для первой установки добавьте DATABASE_URL и запустите npm start в папке проекта.</small><button class="primary">Посмотреть демо</button></div>'
- $('button').onclick=()=>{location.hash='demo';location.reload()}
- return
- }
- if(lan){
- me=await local('session')
- if(!me)return localLogin()
- for(const p of (await local('list')).people)profiles[p.id]=p
- }else if(db){
- const {session}=await data(db.auth.getSession())
- if(!session)return auth()
- if(recovery){
- app.innerHTML='<form class="card"><strong>SANEK</strong><h2>Новый пароль</h2><input type="password" minlength="8" required placeholder="От 8 символов"><button class="primary">Сохранить</button></form>'
- $('form').onsubmit=async e=>{
- e.preventDefault()
- await data(db.auth.updateUser({password:$('input').value}))
- location.replace(location.pathname)
- }
- return
- }
- me=session.user.id
- profiles[me]=await data(db.from('profiles').select('*').eq('id',me).maybeSingle())
- if(!profiles[me])return auth(true)
- if(!('bio' in profiles[me]))throw Error('Для обновления SANEK выполните upgrade.sql в Supabase')
- }else{
- for(const [id,display_name] of [['me','Саша'],['anna','Анна'],['max','Максим']])profiles[id]={id,display_name,nick:id}
- current='one'
- }
- app.innerHTML='<aside><header><strong class="grow">SANEK</strong><button class="primary" id="new" title="Новый чат">＋</button></header><input id="search" placeholder="Поиск по чатам"><nav></nav><footer>'+icon(name(me))+'<div class="grow">'+esc(name(me))+'<small>'+(db?'@'+esc(profiles[me].nick):'Демо · только на этом устройстве')+'</small></div>'+(db?'<button id="exit">Выйти</button>':'')+'</footer></aside><section><header></header><div id="log"></div><form id="compose"><textarea maxlength="4000" placeholder="Сообщение…"></textarea><button class="primary" title="Отправить">↑</button></form></section>'
- if(db)$('#exit').onclick=logout
- if(social){
- footer()
- document.addEventListener('click',e=>{
- const id=e.target.closest('[data-profile]')?.dataset.profile
- if(id)profile(id)
- if(e.target.matches('img.shot')&&!modal.open)popup('<img class="shot" src="'+e.target.src+'">')
- })
- $('#compose').insertAdjacentHTML('afterbegin','<input hidden type="file" id="upload" accept="image/png,image/jpeg,image/webp"><button type="button" id="camera" title="Прикрепить фото">📷</button>')
- $('#camera').onclick=()=>$('#upload').click()
- $('#upload').onchange=async e=>{
- const file=e.target.files[0],dest=current
- e.target.value=''
- if(!file)return
- const value=await encode(file)
- if(dest!==current)return
- attach();photo=value
- $('#compose').insertAdjacentHTML('beforebegin','<button id="attachment"><img class="avatar" src="'+photo+'"> Убрать фото ×</button>')
- $('#attachment').onclick=attach
- }
- }
- $('#new').onclick=social?createSocial:create;$('#search').oninput=list
- $('nav').onclick=e=>{const b=e.target.closest('button');if(b)select(b.dataset.room)}
- $('#log').onclick=async e=>{
- if(e.target.id==='older'){limit=Math.min(1000,limit+60);return refresh()}
- const id=e.target.dataset.delete
- if(id&&social)return removal($('#log').messages.find(m=>String(m.id)===id))
- if(id&&confirm('Удалить сообщение у всех?')){
- if(lan)await local('delete',{room:current,id});else if(db)await data(db.from('messages').delete().eq('id',id))
- else{demo.messages=demo.messages.filter(m=>m.id!=id);save()}
- refresh()
- }
- }
- const input=$('#compose textarea')
- input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#compose').requestSubmit()}}
- $('#compose').onsubmit=async e=>{
- e.preventDefault()
- const body=input.value.trim(),room=current
- if((!body&&!photo)||!room||input.disabled)return
- input.disabled=true
- try{
- if(lan)await local('send',{room,body});else if(db)await data(db.from('messages').insert({room,body:body||'📷',photo}))
- else{demo.messages.push({body,room,id:Date.now(),sender:me,sent:new Date()});save()}
- if(current===room){input.value='';attach()}
- refresh(true)
- }finally{input.disabled=false;input.focus()}
- }
- await refresh(true)
- if(lan){
- setInterval(()=>{if(!document.hidden)refresh()},1500)
- }else if(db){
- db.channel('updates').on('postgres_changes',{event:'*',schema:'public',table:'rooms'},()=>refresh()).subscribe()
- setInterval(()=>{if(!document.hidden)refresh()},20000)
- }
-}
-modal.onclose=()=>{if($('#toast'))document.body.append($('#toast'))}
-start().catch(e=>{
- app.innerHTML='<div class="card"><strong>SANEK</strong><h2>Ошибка подключения</h2><p>'+esc(e.message)+'</p><button>Повторить</button></div>'
- $('button').onclick=()=>location.reload()
+window.addEventListener('unhandledrejection', (e) => {
+  e.preventDefault()
+  fail(e.reason)
 })
+async function data(req) {
+  const { error, data } = await req
+  if (error) throw error
+  return data
+}
+async function rpc(fn, args = {}) {
+  if (!demo) return data(db.rpc(fn, args))
+  const res = await fetch('/preview', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ who: me, fn, args }),
+  })
+  const { data: result, error } = await res.json()
+  if (error) throw Error(error)
+  return result
+}
+const command = (op, opt = {}) => rpc('chat_action', { op, ...opt })
+async function people(ids) {
+  const pending = [...new Set(ids.filter((id) => id && !P(id)))]
+  while (pending.length)
+    for (const p of await rpc('directory_v3', { ids: pending.splice(0, 60) })) profiles.set(p.id, p)
+}
+const cache = (users) => users.forEach((p) => profiles.set(p.id, p))
+function popup(label, content, cls = '') {
+  document.body.append(toast)
+  modal.className = cls
+  modal.innerHTML = `<header><h2 class="grow">${E(label)}</h2>${btn('close', 'X', 'Закрыть')}</header><div class="sheet">${content}</div>`
+  if (!modal.open) modal.showModal()
+  modal.scrollTop = 0
+}
+actions.close = () => modal.close()
+modal.addEventListener('close', () => document.body.append(toast))
+modal.addEventListener('click', (e) => {
+  if (e.target === modal) {
+    const r = modal.getBoundingClientRect()
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) modal.close()
+  }
+})
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-do]')
+  if (!el || el.disabled || el.dataset.busy) return
+  const fn = actions[el.dataset.do]
+  if (!fn) return
+  el.dataset.busy = '1'
+  try {
+    await fn(el.dataset.id, el, e)
+  } catch (err) {
+    fail(err)
+  } finally {
+    delete el.dataset.busy
+  }
+})
+function busy(form, on) {
+  for (const el of form.elements) el.disabled = on
+  form.classList.toggle('busy', on)
+}
+function auth(mode = 'login') {
+  const details = {
+    login: ['С возвращением', 'Войдите, чтобы продолжить общение', 'Войти'],
+    signup: ['Регистрация', 'Укажите почту и придумайте пароль', 'Создать аккаунт'],
+    forgot: ['Забыли пароль?', 'Отправим ссылку для восстановления', 'Получить ссылку'],
+    recovery: ['Новый пароль', 'Используйте не менее восьми символов', 'Обновить пароль'],
+    profile: ['Как вас зовут?', 'По нику вас смогут найти в SANEK', 'Начать общение'],
+  }[mode]
+  const field = (ico, id, label, type, attr) =>
+    `<label class="field">${label}<span>${I(ico, 19)}<input name="${id}" type="${type}" required ${attr}>${type === 'password' ? btn('reveal', 'Eye', 'Показать пароль') : ''}</span></label>`
+  app.innerHTML = `<div class="gate"><div class="welcome"><div class="land">${night()}${logo}<div class="slogan">Оставайтесь<br>на связи<span>.</span></div></div>
+ <form id="auth" class="stack"><div class="miniBrand">${logo}</div>
+ <div><h1>${details[0]}</h1><p>${details[1]}</p></div>
+ ${mode === 'profile' ? field('UserRound', 'label', 'Имя', 'text', 'autocomplete="name" maxlength="40" placeholder="Ваше имя"') + field('AtSign', 'nick', 'Ник', 'text', 'pattern="[a-z0-9_]{3,24}" title="От 3 до 24 символов: a-z, 0-9, _" placeholder="ваш_ник латиницей"') : (mode !== 'recovery' ? field('Mail', 'email', 'Электронная почта', 'email', 'autocomplete="email" placeholder="name@example.com"') : '') + (mode !== 'forgot' ? field('KeyRound', 'password', 'Пароль', 'password', 'minlength="8" placeholder="От 8 символов" autocomplete="' + (mode === 'login' ? 'current' : 'new') + '-password"') : '')}
+ ${mode === 'login' ? '<button type="button" class="link forgot" data-do="auth" data-id="forgot">Забыли пароль?</button>' : ''}
+ <div id="authMsg" hidden role="alert"></div>
+ <button class="primary">${details[2]} ${I('ArrowRight', 19)}</button>
+ ${mode === 'profile' || mode === 'recovery' ? '<button type="button" class="link" data-do="logout">Выйти</button>' : `<div class="switch">${mode === 'login' ? 'Нет аккаунта? ' : ''}<button type="button" class="link" ${act('auth', mode === 'login' ? 'signup' : 'login')}>${mode === 'login' ? 'Зарегистрироваться' : 'Вернуться ко входу'}</button></div>`}
+ </form></div></div>`
+  $('#auth').onsubmit = async (e) => {
+    e.preventDefault()
+    const form = e.target,
+      field = Object.fromEntries(new FormData(form)),
+      out = $('#authMsg')
+    busy(form, true)
+    out.hidden = true
+    const redirectTo = location.origin + location.pathname
+    try {
+      if (mode === 'profile') {
+        if (!field.label.trim()) throw Error('Введите имя')
+        await data(db.from('profiles').insert({ id: me, display_name: field.label.trim(), nick: field.nick }))
+      } else if (mode === 'recovery') {
+        await data(db.auth.updateUser({ password: field.password }))
+      } else if (mode === 'forgot') {
+        await data(db.auth.resetPasswordForEmail(field.email, { redirectTo }))
+        out.hidden = false
+        out.textContent = 'Проверьте почту. Письмо может попасть в спам.'
+        return
+      } else {
+        const result = await data(
+          db.auth[mode === 'signup' ? 'signUp' : 'signInWithPassword']({
+            ...field,
+            options: { emailRedirectTo: redirectTo },
+          }),
+        )
+        if (!result.session) {
+          out.hidden = false
+          out.textContent = 'Подтвердите регистрацию по ссылке в письме.'
+          return
+        }
+      }
+      location.replace(redirectTo)
+    } catch (err) {
+      out.hidden = false
+      out.textContent = message(err)
+    } finally {
+      busy(form, false)
+    }
+  }
+}
+actions.auth = auth
+actions.reveal = (_, b) => {
+  const p = b.previousElementSibling
+  p.type = p.type === 'password' ? 'text' : 'password'
+  b.innerHTML = I(p.type === 'password' ? 'Eye' : 'EyeOff', 19)
+  b.title = b.ariaLabel = p.type === 'password' ? 'Показать пароль' : 'Скрыть пароль'
+}
+let signingOut = false
+actions.logout = async () => {
+  signingOut = true
+  sessionStorage.removeItem('sanek-invite')
+  sessionStorage.removeItem('drafts-' + me)
+  if (!demo) await data(db.auth.signOut({ scope: 'local' }))
+  location.replace(location.pathname)
+}
+actions.retry = () => location.reload()
+function bootError(text) {
+  app.innerHTML = `<div class="gate"><div class="setup stack">${logo}<h2>Не удалось открыть чаты</h2><p>${E(text)}</p>${primary('retry', 'Обновить страницу')}${db ? row('logout', 'LogOut', 'Выйти из аккаунта') : ''}</div></div>`
+}
+async function start() {
+  const invite = new URL(location.href).searchParams.get('chat')
+  if (invite && /^[a-f0-9-]{36}$/.test(invite)) sessionStorage.setItem('sanek-invite', invite)
+  if (demo)
+    me =
+      '00000000-0000-4000-8000-00000000000' +
+      (Number(new URLSearchParams(location.search).get('as')) === 2 ? 2 : 1)
+  else {
+    if (!db) return bootError(__CONFIG_ERROR__)
+    const { session } = await data(db.auth.getSession())
+    if (!session) return auth()
+    me = session.user.id
+    if (recovering) return auth('recovery')
+    db.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') location.replace(location.pathname)
+    })
+  }
+  const own = await rpc('person_card', { target: me })
+  if (!own) return auth('profile')
+  profiles.set(me, own)
+  book = await rpc('notebook')
+  shell()
+  await refresh(true)
+  await followLink()
+  if (!demo) {
+    db.channel('sanek-v3')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => schedule())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'activity' }, (e) => {
+        if (e.new?.person !== me) schedule()
+      })
+      .subscribe((s) => {
+        if (s === 'SUBSCRIBED') schedule()
+      })
+  }
+  setInterval(
+    () => {
+      if (!document.hidden && !inFlight) schedule()
+    },
+    demo ? 2500 : 19000,
+  )
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      schedule()
+      mark()
+    }
+  })
+  window.addEventListener('focus', () => mark())
+  window.addEventListener('online', () => schedule())
+  window.addEventListener('offline', () => connection(false))
+}
 
+async function hydrate(batch) {
+  const missing = []
+  const old = new Map(messages.filter((m) => m.photo).map((m) => [m.id, m.photo]))
+  for (const m of batch)
+    if (m.has_photo) {
+      if (old.has(m.id)) m.photo = old.get(m.id)
+      else missing.push(m)
+    }
+  await Promise.all([
+    people(batch.flatMap((m) => [m.sender, m.quote_author])),
+    (async () => {
+      while (missing.length) {
+        const subset = missing.splice(0, 16)
+        const images = await rpc('photos', { ids: subset.map((m) => m.id) })
+        for (const m of subset) m.photo = images[m.id]
+      }
+    })(),
+  ])
+}
+function shell() {
+  app.innerHTML = `<aside>
+ <header>${logo}<span class="grow"></span>${btn('create', 'SquarePen', 'Новый чат', '', 'accent')}</header>
+ <label class="find">${I('Search', 19)}<input id="filter" type="search" autocomplete="off" placeholder="Поиск чатов" aria-label="Поиск чатов"></label>
+ <div id="tabs"></div><nav></nav>
+ <footer></footer></aside>
+ <section class="thread"><header id="head"></header>
+ <div id="pin"></div>
+ <div id="scroll"><div id="history"></div></div>
+ ${btn('bottom', 'ArrowDown', 'К последним сообщениям', '', 'down')}
+ <div id="writing"><div id="buffer"></div><form id="composer">
+ <input hidden id="upload" type="file">
+ ${btn('attach', 'Paperclip', 'Прикрепить файл или фото')}
+ <textarea rows="1" id="input" placeholder="Сообщение" maxlength="4000" aria-label="Сообщение"></textarea>
+ ${btn('emoji', 'Smile', 'Эмодзи')}
+ <button id="submit" class="icon accent" title="Записать голосовое" aria-label="Записать голосовое">${I('Mic')}</button>
+ </form></div><div id="locked" hidden></div></section>`
+  try {
+    for (const [id, draft] of JSON.parse(sessionStorage.getItem('drafts-' + me) || '[]'))
+      drafts.set(id, draft)
+  } catch {}
+  window.addEventListener('pagehide', () => {
+    if (!signingOut)
+      sessionStorage.setItem('drafts-' + me, JSON.stringify([...drafts].filter((x) => x[1]).slice(-60)))
+  })
+  account()
+  $('#filter').oninput = (e) => {
+    filter = e.target.value.trim().toLowerCase()
+    renderList()
+  }
+  window.addEventListener('resize', () => {
+    if (current) {
+      app.classList.add('opened')
+      sizeInput()
+    }
+  })
+  $('#scroll').onscroll = () => {
+    updateDown()
+    mark()
+  }
+  bindInput()
+  window.addEventListener('keydown', (e) => {
+    if (modal.open) return
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      $('#filter').focus()
+    }
+    if (e.key === 'Escape') {
+      if (edit || reply || upload || recording) actions.cancel()
+      else if (current) select('')
+    }
+  })
+}
+function account() {
+  $('footer').innerHTML =
+    `<button class="user grow" ${act('profile', me)}>${avatar(me)}<span class="grow"><b>${E(name(me))}</b><small id="status">${demo ? 'Локальная демоверсия' : E(nick(me))}</small></span></button>${btn('saved', 'Bookmark', 'Избранное')}${btn('settings', 'Settings2', 'Настройки')}`
+}
+function connection(ok) {
+  if (network === ok) return
+  network = ok
+  account()
+  if (!ok) $('#status').textContent = 'Нет связи · повторяем…'
+}
+const tabs = { all: 'Все', personal: 'Личные', groups: 'Группы', channels: 'Каналы', unread: 'Новые' }
+function matchesTab(r) {
+  return (
+    tab === 'all' ||
+    (tab === 'personal' && (!r.title || r.kind === 'saved')) ||
+    (tab === 'groups' && ['global', 'public_group', 'chat'].includes(r.kind) && r.title) ||
+    (tab === 'channels' && r.kind === 'channel') ||
+    (tab === 'unread' && r.unread)
+  )
+}
+const isTyping = (r) => new Date(r.typing_until).getTime() > Date.now()
+const typing = () => '<em class="typing">печатает<span>•••</span></em>'
+function renderList() {
+  const unread = rooms.reduce((sum, r) => sum + (!r.muted ? r.unread : 0), 0)
+  document.title = (unread ? '(' + unread + ') ' : '') + 'SANEK · Сообщения'
+  $('#tabs').innerHTML = Object.entries(tabs)
+    .map(([id, t]) => `<button class="${tab === id ? 'active' : ''}" ${act('tab', id)}>${t}</button>`)
+    .join('')
+  const result = rooms.filter(
+    (r) =>
+      matchesTab(r) && [title(r), r.peer ? nick(r.peer) : ''].some((x) => x.toLowerCase().includes(filter)),
+  )
+  const html =
+    result
+      .map((r) => {
+        const draft = drafts.get(r.id)
+        const prefix =
+          r.sender === me ? 'Вы: ' : r.title && r.sender ? name(r.sender).split(' ')[0] + ': ' : ''
+        const preview = isTyping(r)
+          ? typing()
+          : draft && current !== r.id
+            ? '<em>Черновик: </em>' + E(draft)
+            : r.snippet
+              ? E(prefix + r.snippet)
+              : E(kind(r))
+        return `<button class="conversation ${current === r.id ? 'active' : ''}" ${act('select', r.id)}>
+ ${badge(r)}<span class="grow"><span class="line"><b class="grow">${E(title(r))}</b>${r.muted ? I('BellOff', 14) : ''}<time>${r.sent ? shortDate(r.sent) : ''}</time></span>
+ <span class="line"><span class="grow excerpt">${preview}</span>${r.unread ? `<span class="count ${r.muted ? 'muted' : ''}">${r.unread > 99 ? '99+' : r.unread}</span>` : r.pinned || r.kind === 'global' ? I('Pin', 15) : ''}</span>
+ </span></button>`
+      })
+      .join('') || empty(tab === 'unread' ? 'Все сообщения прочитаны' : 'Здесь пока нет чатов')
+  const extra =
+    filter || (!result.length && tab !== 'unread') ? row('create', 'Search', 'Найти людей и сообщества') : ''
+  const nav = $('nav')
+  if (nav.last !== html + extra) {
+    nav.innerHTML = nav.last = html + extra
+  }
+}
+actions.tab = (id) => {
+  tab = id
+  renderList()
+}
+actions.saved = () => select(book)
+function renderHead() {
+  const r = room(),
+    head = $('#head'),
+    pin = $('#pin')
+  if (!r) {
+    head.innerHTML = ''
+    pin.innerHTML = ''
+    $('#writing').hidden = true
+    $('#locked').hidden = true
+    $('#history').innerHTML =
+      `<div class="blank">${I('MessagesSquare', 36)}<b>Выберите чат</b><span>или начните новую беседу</span>${primary('create', 'Новый чат')}</div>`
+    return
+  }
+  const sub = r.peer
+    ? nick(r.peer)
+    : r.kind === 'global'
+      ? 'Для всех пользователей'
+      : r.kind === 'saved'
+        ? 'Видно только вам'
+        : kind(r) + ' · ' + r.amount
+  head.innerHTML = `${btn('back', 'ChevronLeft', 'Назад', '', 'back')}<button class="user grow" ${act('info', r.id)}>${badge(r)}<span class="grow"><b>${E(title(r))}</b><small>${isTyping(r) ? typing() : E(sub)}</small></span></button>${btn('lookup', 'Search', 'Поиск сообщений')}${btn('roomMenu', 'EllipsisVertical', 'Меню чата')}`
+  pin.innerHTML = r.pin_text
+    ? `<button class="pinned" ${act('jump', r.pinned_id)}>${I('Pin', 18)}<span class="grow"><em>Закреплённое сообщение</em><small>${E(r.pin_text)}</small></span>${I('ChevronDown', 17)}</button>`
+    : ''
+  $('#writing').hidden = !r.writable
+  if (r.writable) sizeInput()
+  $('#locked').hidden = r.writable
+  $('#locked').textContent =
+    r.kind === 'channel'
+      ? 'Только автор канала может публиковать сообщения'
+      : 'Личная переписка заблокирована'
+}
+function schedule() {
+  clearTimeout(syncTimer)
+  syncTimer = setTimeout(() => refresh().catch(() => connection(false)), 230)
+}
+let inFlight = false,
+  queued = false
+async function refresh(force = false) {
+  if (inFlight && !force) {
+    queued = true
+    return
+  }
+  const run = ++seq
+  inFlight = true
+  try {
+    const list = await rpc('inbox')
+    if (run !== seq) return
+    if (forcedChat && !list.some((r) => r.id === forcedChat.id)) list.splice(1, 0, forcedChat)
+    else if (forcedChat) forcedChat = null
+    await people(list.flatMap((r) => [r.sender, r.peer]))
+    if (run !== seq) return
+    const prev = current
+    if (first) {
+      first = false
+      if (!onMobile()) resetChat(list.find((r) => r.kind === 'global')?.id || book)
+    } else if (current && !list.some((r) => r.id === current)) {
+      resetChat('')
+    }
+    notifyChats(list)
+    rooms = list
+    connection(true)
+    for (const r of rooms) {
+      if (isTyping(r)) {
+        clearTimeout(typingTimers.get(r.id))
+        typingTimers.set(
+          r.id,
+          setTimeout(
+            () => {
+              renderList()
+              renderHead()
+            },
+            new Date(r.typing_until) - Date.now() + 25,
+          ),
+        )
+      }
+    }
+    renderList()
+    renderHead()
+    const r = room()
+    if (!r) return
+    const version = [r.id, r.updated_at, r.receipt].join('/')
+    if (force || prev !== current || version !== lastUpdate) {
+      if (later && !force && messages.length) {
+        const pivot = messages[Math.floor(messages.length / 2)].id
+        const around = await rpc('timeline', { dest: r.id, focus: pivot })
+        await hydrate(around)
+        if (run !== seq || r.id !== current) return
+        messages = around
+        more = around.filter((m) => m.id <= pivot).length === 36
+        later = r.latest !== around.at(-1)?.id
+        lastUpdate = version
+        paint()
+      } else if (!later || force) {
+        const batch = await rpc('timeline', { dest: r.id })
+        await hydrate(batch)
+        if (run !== seq || r.id !== current) return
+        const follow = force || nearBottom() || !messages.length
+        const old = messages,
+          begin = batch[0]?.id
+        const older =
+          begin && batch.length === 36 && old.some((m) => m.id === begin)
+            ? old.filter((m) => m.id < begin)
+            : []
+        messages = [...older, ...batch]
+        more = batch.length === 36 && (!older.length || more)
+        later = false
+        lastUpdate = version
+        paint(follow)
+      } else updateDown()
+    }
+    mark()
+  } finally {
+    if (run === seq) {
+      inFlight = false
+      if (queued) {
+        queued = false
+        schedule()
+      }
+    }
+  }
+}
+function resetChat(id) {
+  stopRecording(false)
+  if (current && !edit) drafts.set(current, $('#input').value)
+  if (forcedChat?.id !== id) forcedChat = null
+  current = id
+  messages = []
+  reply = edit = upload = requestId = null
+  more = later = false
+  lastUpdate = ''
+  app.classList.toggle('opened', !!id)
+  $('#input').value = drafts.get(id) || ''
+  $('#history').innerHTML = ''
+  for (const v of blobs.values()) URL.revokeObjectURL(v)
+  blobs.clear()
+  buffer()
+  sizeInput()
+  updateDown()
+}
+async function select(id) {
+  modal.close()
+  if (id !== current) resetChat(id)
+  else if (id) app.classList.add('opened')
+  renderList()
+  renderHead()
+  await refresh(true)
+  if (id && !onMobile() && room()?.writable) $('#input').focus()
+}
+actions.select = select
+actions.back = () => select('')
+const nearBottom = () => {
+  const el = $('#scroll')
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 80
+}
+function updateDown() {
+  $('.down').hidden = !current || (!later && nearBottom())
+}
+function mark() {
+  const r = room(),
+    end = messages.at(-1)?.id
+  if (
+    !r ||
+    !r.unread ||
+    !end ||
+    later ||
+    document.hidden ||
+    !document.hasFocus() ||
+    !nearBottom() ||
+    modal.open
+  )
+    return
+  clearTimeout(markTimer)
+  markTimer = setTimeout(async () => {
+    if (r.id !== current || !nearBottom() || document.hidden || modal.open || later) return
+    await rpc('pulse', { dest: r.id, last_seen: end })
+    if (room()?.latest === end) {
+      room().unread = 0
+      room().seen = end
+      renderList()
+    }
+  }, 350)
+}
+function rich(text) {
+  return String(text)
+    .split(/(https?:\/\/[^\s<>"'«»]+|@[a-z0-9_]{3,24})/gi)
+    .map((s, i) => {
+      if (i % 2 === 0) return E(s)
+      if (s.startsWith('@')) return `<button class="mention" ${act('mention', s.slice(1))}>${E(s)}</button>`
+      return `<a target="_blank" rel="noopener noreferrer nofollow" href="${E(s)}">${E(s)}</a>`
+    })
+    .join('')
+}
+const fileSize = (n) => (n > 1048575 ? (n / 1048576).toFixed(1) + ' МБ' : Math.ceil(n / 1024) + ' КБ')
+function attachment(m) {
+  if (!m.filename) return ''
+  if (m.format !== 'file' && blobs.has(m.id))
+    return `<audio controls preload="metadata" src="${blobs.get(m.id)}"></audio>`
+  return `<button class="file" ${act('getFile', m.id)}>${I(m.format === 'file' ? 'FileText' : 'AudioLines', 27)}<span class="grow"><b>${m.format === 'file' ? E(m.filename) : 'Голосовое сообщение'}</b><small>${fileSize(m.bytes)}</small></span>${I('Download', 18)}</button>`
+}
+const findMsg = (id) => messages.find((x) => x.id === Number(id))
+function bubble(m, prev, r) {
+  const mine = m.sender === me,
+    group = r.title && r.kind !== 'saved',
+    show = group && !mine
+  const grouped =
+    prev &&
+    prev.sender === m.sender &&
+    new Date(m.sent) - new Date(prev.sent) < 240000 &&
+    sameDay(prev.sent, m.sent)
+  const checks = mine && r.peer ? I(r.receipt >= m.id ? 'CheckCheck' : 'Check', 16) : ''
+  const author =
+    show && !grouped
+      ? `<button class="by hue${color(name(m.sender))}" ${act('profile', m.sender)}>${E(name(m.sender))} <small>${E(nick(m.sender))}</small></button>`
+      : ''
+  const quote = m.parent
+    ? `<button class="quote" ${act('jump', m.parent)} ${m.quote ? '' : 'disabled'}><b>${m.quote ? E(name(m.quote_author)) : 'Сообщение недоступно'}</b><small>${E(m.quote)}</small></button>`
+    : ''
+  const img = safePhoto(m.photo)
+    ? `<button class="shot" ${act('photo', m.id)}><img alt="Фото" src="${m.photo}"></button>`
+    : ''
+  const text =
+    (img && m.body === '📷') || (m.filename && (m.body === m.filename || m.body === 'Голосовое сообщение'))
+      ? ''
+      : rich(m.body)
+  const reacts = (m.reactions || [])
+    .map(
+      (x) =>
+        `<button class="reaction ${x.mine ? 'on' : ''}" ${act('react', m.id + ':' + x.emoji)}>${E(x.emoji)} ${x.n}</button>`,
+    )
+    .join('')
+  return `<div class="msg ${mine ? 'mine' : ''} ${grouped ? 'grouped' : ''}" data-mid="${m.id}">
+ ${show ? `<div class="avSlot">${grouped ? '' : `<button ${act('profile', m.sender)}>${avatar(m.sender)}</button>`}</div>` : ''}
+ <article>${author}${m.copied ? '<small class="fwd">' + I('Forward', 14) + ' Переслано</small>' : ''}${quote}${img}${attachment(m)}<div class="body">${text}${poll(m)}<time title="${E(new Date(m.sent).toLocaleString('ru'))}">${m.edited ? 'изм. ' : ''}${time(m.sent)} ${checks}</time></div>${reacts ? '<div class="reactions">' + reacts + '</div>' : ''}</article>
+ <div class="tools">${btn('msgMenu', 'Ellipsis', 'Действия', m.id)}${r.writable ? btn('reply', 'Reply', 'Ответить', m.id, 'quick') : ''}</div></div>`
+}
+function paint(follow = false) {
+  const r = room()
+  if (!r) return
+  const log = $('#history'),
+    scroll = $('#scroll')
+  const anchor = $$('.msg', log).find(
+    (el) => el.getBoundingClientRect().bottom >= scroll.getBoundingClientRect().top,
+  )
+  const offset = anchor?.getBoundingClientRect().top
+  const playing = $$('audio', log).map((a) => [a.src, a.currentTime, !a.paused])
+  let html = more ? `<button class="pager" ${act('older')}>Показать предыдущие</button>` : ''
+  let hasSep = false
+  messages.forEach((m, i) => {
+    const prev = messages[i - 1]
+    if (!prev || !sameDay(prev.sent, m.sent)) html += `<div class="day">${day(m.sent)}</div>`
+    if (!hasSep && r.unread && m.id > r.seen && m.sender !== me) {
+      html += '<div class="divider">Новые сообщения</div>'
+      hasSep = true
+    }
+    html += bubble(m, prev, r)
+  })
+  if (later) html += `<button class="pager" ${act('newer')}>Показать следующие</button>`
+  log.innerHTML =
+    html ||
+    `<div class="blank">${badge(r)}<b>${E(title(r))}</b><span>${r.kind === 'saved' ? 'Отправляйте сюда заметки и важные сообщения' : r.writable ? 'Напишите первое сообщение' : 'Публикаций пока нет'}</span></div>`
+  for (const a of $$('audio', log)) {
+    const prev = playing.find((p) => p[0] === a.src)
+    if (prev) {
+      a.currentTime = prev[1]
+      if (prev[2]) a.play().catch(() => {})
+    }
+  }
+  if (follow) scroll.scrollTop = scroll.scrollHeight
+  else if (anchor) {
+    const next = $('[data-mid="' + anchor.dataset.mid + '"]')
+    if (next) scroll.scrollTop += next.getBoundingClientRect().top - offset
+  }
+  updateDown()
+  mark()
+}
+async function page(direction) {
+  const dest = current,
+    edge = direction === 'older' ? messages[0] : messages.at(-1)
+  if (!edge) return
+  const batch = await rpc('timeline', { dest, [direction]: edge.id })
+  await hydrate(batch)
+  if (dest !== current) return
+  const add = batch.filter((m) => !findMsg(m.id))
+  if (direction === 'older') {
+    messages.unshift(...add)
+    more = batch.length === 36
+  } else {
+    messages.push(...add)
+    later = batch.length === 36 && room().latest !== messages.at(-1)?.id
+  }
+  paint()
+}
+actions.older = () => page('older')
+actions.newer = () => page('newer')
+actions.bottom = async () => {
+  if (later) await refresh(true)
+  $('#scroll').scrollTop = $('#scroll').scrollHeight
+  mark()
+}
+actions.jump = async (id) => {
+  const dest = current
+  if (!findMsg(id)) {
+    const batch = await rpc('timeline', { dest, focus: Number(id) })
+    await hydrate(batch)
+    if (dest !== current) return
+    if (!batch.some((m) => m.id === Number(id))) return info('Этого сообщения уже нет')
+    messages = batch
+    more = batch.filter((m) => m.id <= Number(id)).length === 36
+    later = room().latest !== batch.at(-1)?.id
+    paint()
+  }
+  modal.close()
+  const el = $('[data-mid="' + Number(id) + '"]')
+  el?.scrollIntoView({ block: 'center' })
+  el?.animate([{ background: 'var(--select)' }, { background: 'transparent' }], { duration: 1600 })
+}
 
+let lastTyping = 0,
+  voiceSeq = 0
+const input = () => $('#input')
+function sizeInput() {
+  const el = input()
+  el.style.height = 'auto'
+  el.style.height = Math.min(152, Math.max(onMobile() ? 40 : 42, el.scrollHeight)) + 'px'
+  const send = upload || edit || el.value.trim()
+  const b = $('#submit')
+  b.innerHTML = I(recording ? 'StopCircle' : send ? (edit ? 'Check' : 'SendHorizontal') : 'Mic')
+  b.classList.toggle('record', !!recording)
+  b.title = b.ariaLabel = recording ? 'Остановить запись' : send ? 'Отправить' : 'Записать голосовое'
+}
+function buffer() {
+  const label = edit ? 'Изменить сообщение' : reply ? 'Ответ для ' + name(reply.sender) : ''
+  $('#buffer').innerHTML =
+    `${edit || reply ? `<div class="tray">${I(edit ? 'Pencil' : 'Reply', 18)}<span class="grow"><em>${E(label)}</em><small>${E((edit || reply).body)}</small></span>${btn('cancel', 'X', 'Отменить')}</div>` : ''}
+ ${upload || recording ? `<div class="tray">${upload?.image ? `<img src="${upload.image}" alt="">` : I(recording ? 'Mic' : 'Paperclip', 18)}<b class="grow" id="fileName">${E(upload?.label || 'Идёт запись…')}</b>${btn('dropFile', 'X', 'Убрать вложение')}</div>` : ''}`.trim()
+  sizeInput()
+}
+actions.dropFile = () => {
+  stopRecording(false)
+  upload = null
+  requestId = null
+  buffer()
+}
+actions.cancel = () => {
+  if (edit) input().value = drafts.get(current) || ''
+  edit = reply = requestId = null
+  actions.dropFile()
+  input().focus()
+}
+actions.reply = (id) => {
+  if (!room()?.writable) return
+  modal.close()
+  if (edit) actions.cancel()
+  reply = findMsg(id)
+  requestId = null
+  buffer()
+  input().focus()
+}
+actions.edit = (id) => {
+  modal.close()
+  actions.cancel()
+  drafts.set(current, input().value)
+  edit = findMsg(id)
+  input().value = edit.body
+  buffer()
+  input().focus()
+}
+function changed() {
+  requestId = null
+  sizeInput()
+  if (edit) return
+  drafts.set(current, input().value)
+  if (room()?.peer && Date.now() - lastTyping > 2800 && input().value.trim()) {
+    lastTyping = Date.now()
+    rpc('pulse', { dest: current, writing: true }).catch(() => {})
+  }
+}
+function bindInput() {
+  input().oninput = changed
+  input().onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !onMobile()) {
+      e.preventDefault()
+      if (input().value.trim() || upload) $('#composer').requestSubmit()
+    } else if (e.key === 'ArrowUp' && !input().value && !edit && !reply && !upload) {
+      const m = messages.findLast((x) => x.sender === me && !x.choices)
+      if (m) actions.edit(m.id)
+    }
+  }
+  $('#composer').onsubmit = async (e) => {
+    e.preventDefault()
+    if (sending || !room()?.writable) return
+    if (recording) return stopRecording(true)
+    const txt = input().value.trim(),
+      dest = current
+    if (!txt && !upload && !edit) return record()
+    if (edit && !txt) return info('Введите текст')
+    const isEdit = edit
+    sending = true
+    busy(e.target, true)
+    try {
+      if (edit) await command('edit', { mid: edit.id, val: txt })
+      else {
+        requestId ??= uid()
+        await rpc('send_post', {
+          dest,
+          txt: txt || upload.label,
+          request_id: requestId,
+          reply: reply?.id ?? null,
+          image_data: upload?.image ?? null,
+          attachment: upload?.file ?? null,
+        })
+      }
+      if (dest === current) {
+        input().value = isEdit ? drafts.get(dest) || '' : ''
+        if (!isEdit) drafts.delete(dest)
+        reply = edit = upload = requestId = null
+        buffer()
+      } else if (!isEdit) drafts.delete(dest)
+      if (room()?.peer) rpc('pulse', { dest, writing: false }).catch(() => {})
+      await refresh(true)
+    } catch (err) {
+      fail(err)
+    } finally {
+      sending = false
+      busy($('#composer'), false)
+      if (!onMobile()) input().focus()
+    }
+  }
+  $('#upload').onchange = (e) => {
+    const f = e.target.files[0]
+    e.target.value = ''
+    if (f) chooseFile(f)
+  }
+  input().onpaste = (e) => {
+    const file = e.clipboardData.files[0]
+    if (file) {
+      e.preventDefault()
+      chooseFile(file)
+    }
+  }
+  $('.thread').ondragover = (e) => {
+    e.preventDefault()
+    if (room()?.writable) $('#composer').classList.add('over')
+  }
+  $('.thread').ondragleave = () => $('#composer').classList.remove('over')
+  $('.thread').ondrop = (e) => {
+    e.preventDefault()
+    $('#composer').classList.remove('over')
+    if (e.dataTransfer.files[0]) chooseFile(e.dataTransfer.files[0])
+  }
+  $('#history').oncontextmenu = (e) => {
+    const id = e.target.closest('.msg')?.dataset.mid
+    if (id && !getSelection().toString()) {
+      e.preventDefault()
+      actions.msgMenu(id)
+    }
+  }
+  $('#history').ondblclick = (e) => {
+    const id = e.target.closest('.msg')?.dataset.mid
+    if (id && !e.target.closest('button,a,audio') && !getSelection().toString()) actions.react(id + ':❤️')
+  }
+}
+
+async function encode(file, avatar = false) {
+  if (!file || !/^image\/(jpeg|png|webp)$/i.test(file.type) || file.size > 12000000)
+    throw Error('Выберите JPG, PNG или WebP до 12 МБ')
+  const im = await createImageBitmap(file)
+  try {
+    const c = document.createElement('canvas'),
+      s = Math.min(im.width, im.height)
+    for (let size = avatar ? 256 : 1280; size >= 96; size = Math.floor(size * 0.76)) {
+      const k = Math.min(1, size / Math.max(im.width, im.height))
+      c.width = avatar ? size : Math.max(1, Math.round(im.width * k))
+      c.height = avatar ? size : Math.max(1, Math.round(im.height * k))
+      const ctx = c.getContext('2d')
+      if (avatar) ctx.drawImage(im, (im.width - s) / 2, (im.height - s) / 2, s, s, 0, 0, size, size)
+      else ctx.drawImage(im, 0, 0, c.width, c.height)
+      const value = c.toDataURL('image/webp', 0.79)
+      if (safePhoto(value) && value.length <= (avatar ? 60000 : 260000)) return value
+    }
+    throw Error('Не удалось сжать фото')
+  } finally {
+    im.close()
+  }
+}
+async function chooseFile(file, voice) {
+  if (!room()?.writable || edit || recording || sending) return
+  const dest = current
+  let result
+  if (!voice && /^image\/(jpeg|png|webp)$/i.test(file.type))
+    result = { label: '📷', image: await encode(file) }
+  else {
+    if (!file.size || file.size > 2097152) return info('Файл должен быть от 1 байта до 2 МБ')
+    const data = await new Promise((ok, no) => {
+      const f = new FileReader()
+      f.onload = () => ok(f.result.split(',')[1])
+      f.onerror = () => no(f.error)
+      f.readAsDataURL(file)
+    })
+    const label = voice ? 'Голосовое сообщение' : file.name.slice(0, 150)
+    result = {
+      label,
+      file: { name: voice ? 'voice.' + voice.split('/')[1] : label, type: voice || 'file', data },
+    }
+  }
+  if (dest !== current || edit) return
+  upload = result
+  requestId = null
+  buffer()
+}
+async function record() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+    return info('Для записи нужен браузер с микрофоном и HTTPS')
+  const token = ++voiceSeq,
+    dest = current
+  let stream
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (token !== voiceSeq || dest !== current) {
+      stream.getTracks().forEach((t) => t.stop())
+      return
+    }
+    const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((x) =>
+      MediaRecorder.isTypeSupported(x),
+    )
+    if (!mimeType) throw Error('Нет подходящего формата записи')
+    const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 48000 })
+    const chunks = [],
+      started = Date.now()
+    const rec = { recorder, stream, keep: true }
+    recorder.ondataavailable = (e) => {
+      if (e.data.size) chunks.push(e.data)
+    }
+    recorder.onstop = () => {
+      clearInterval(rec.clock)
+      stream.getTracks().forEach((t) => t.stop())
+      if (recording === rec) {
+        recording = null
+        buffer()
+      }
+      if (rec.keep && dest === current && token === voiceSeq)
+        chooseFile(new Blob(chunks, { type: mimeType }), mimeType.split(';')[0])
+    }
+    recorder.start(500)
+    recording = rec
+    buffer()
+    rec.clock = setInterval(() => {
+      const seconds = Math.floor((Date.now() - started) / 1000)
+      if ($('#fileName'))
+        $('#fileName').textContent =
+          'Запись · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' / 2:00'
+      if (seconds >= 120) stopRecording(true)
+    }, 500)
+  } catch (err) {
+    stream?.getTracks().forEach((t) => t.stop())
+    info('Запись недоступна. Проверьте разрешение на микрофон.')
+  }
+}
+function stopRecording(keep) {
+  if (!keep) voiceSeq++
+  const r = recording
+  if (!r) return
+  recording = null
+  r.keep = keep
+  clearInterval(r.clock)
+  if (r.recorder.state !== 'inactive') r.recorder.stop()
+  r.stream.getTracks().forEach((t) => t.stop())
+  buffer()
+}
+window.addEventListener('pagehide', () => stopRecording(false))
+actions.getFile = async (id) => {
+  const dest = current,
+    m = findMsg(id),
+    bytes = await rpc('get_file', { mid: Number(id) })
+  if (!bytes || dest !== current) return info('Файл недоступен')
+  const audio = ['audio/webm', 'audio/ogg', 'audio/mp4'].includes(m.format)
+  const blob = new Blob([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], {
+    type: audio ? m.format : 'application/octet-stream',
+  })
+  const ref = URL.createObjectURL(blob)
+  if (audio) {
+    blobs.set(m.id, ref)
+    paint()
+    const el = $('[data-mid="' + m.id + '"] audio')
+    await el?.play().catch(() => info('Этот браузер не воспроизводит формат записи'))
+  } else {
+    const a = document.createElement('a')
+    a.download = m.filename.replace(/[\\/\u202a-\u202e]/g, '_')
+    a.href = ref
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(ref), 30000)
+  }
+}
+actions.photo = (id) => {
+  const m = findMsg(id)
+  if (!safePhoto(m?.photo)) return
+  popup(
+    'Фотография',
+    `<img class="full" src="${m.photo}" alt="Фото"><a class="choice" href="${m.photo}" download="SANEK-${m.id}.webp">${I('Download')} Скачать</a>`,
+    'viewer',
+  )
+}
+actions.emoji = () =>
+  popup(
+    'Эмодзи',
+    `<div class="emoji">${[...icons, ...'😀 😁 😍 😘 🥰 😎 🤩 🤔 😅 😭 😌 🥹 🙃 😇 🤗 😴 🤯 🫡 👋 ✌️ 🤝 🙌 🫶 💜 💙 ✨ 💯 🌸 🌙 🎉 ⚡️ 🎵 🚀 ☕ 🍕 🐱 🐶 🌈 🌊 🏔️'.split(' ')].map((e) => `<button ${act('insert', e)}>${e}</button>`).join('')}</div>`,
+  )
+actions.insert = (s) => {
+  modal.close()
+  const el = input()
+  el.focus()
+  if (el.value.length + s.length > 4000) return
+  el.setRangeText(s, el.selectionStart, el.selectionEnd, 'end')
+  changed()
+}
+actions.msgMenu = (id) => {
+  const m = findMsg(id),
+    r = room()
+  if (!m || !r) return
+  popup(
+    'Сообщение',
+    `<div class="palette">${icons.map((x) => `<button ${act('react', id + ':' + x)}>${x}</button>`).join('')}</div>
+ ${r.writable ? row('reply', 'Reply', 'Ответить', id) : ''}
+ ${row('forward', 'Forward', 'Переслать', id)}
+ ${r.kind === 'saved' ? '' : row('keep', 'Bookmark', 'Сохранить в избранное', id)}
+ ${row('copy', 'Copy', 'Копировать текст', id)}
+ ${m.sender === me && m.choices && !m.ended ? row('votePoll', 'Check', 'Завершить опрос', id + ':-1') : ''}
+ ${m.sender === me && r.writable && !m.choices ? row('edit', 'Pencil', 'Изменить', id) : ''}
+ ${canPin(r) ? row('pinMsg', r.pinned_id === m.id ? 'PinOff' : 'Pin', r.pinned_id === m.id ? 'Открепить' : 'Закрепить в чате', id) : ''}
+ ${row('remove', 'Trash2', 'Удалить…', id, 'danger')}`,
+  )
+}
+actions.react = async (val) => {
+  const [mid, symbol] = val.split(':')
+  modal.close()
+  await rpc('react', { mid: Number(mid), symbol })
+  await updateAt(mid)
+}
+async function updateAt(id) {
+  if (!later && messages.length <= 36) return refresh()
+  const dest = current
+  const part = await rpc('timeline', { dest, focus: Number(id) })
+  if (current !== dest) return
+  await hydrate(part)
+  if (current !== dest) return
+  const next = part.find((m) => m.id === Number(id))
+  messages = messages.flatMap((m) => (m.id === Number(id) ? (next ? [next] : []) : m))
+  paint()
+}
+actions.copy = async (id) => {
+  await navigator.clipboard.writeText(findMsg(id).body)
+  modal.close()
+  info('Текст скопирован')
+}
+actions.forward = (id) => {
+  popup('Переслать в…', `<input type="search" id="to" placeholder="Поиск чатов"><div id="options"></div>`)
+  const render = () => {
+    $('#options').innerHTML =
+      rooms
+        .filter((r) => r.writable && title(r).toLowerCase().includes($('#to').value.toLowerCase()))
+        .map(
+          (r) =>
+            `<button class="user" ${act('relay', id + ':' + r.id)}>${badge(r)}<b class="grow">${E(title(r))}</b></button>`,
+        )
+        .join('') || empty('Нет доступных чатов')
+  }
+  render()
+  $('#to').oninput = render
+}
+actions.keep = (id) => actions.relay(id + ':' + book)
+actions.relay = async (val) => {
+  const [mid, dest] = val.split(':')
+  await rpc('send_post', { dest, txt: '', request_id: uid(), source_id: Number(mid) })
+  modal.close()
+  info(dest === book ? 'Сохранено в избранном' : 'Сообщение переслано')
+  await refresh()
+}
+actions.pinMsg = async (id) => {
+  await rpc('manage_room', { dest: current, action: 'pin', arg: room().pinned_id === Number(id) ? null : id })
+  modal.close()
+  await refresh()
+}
+actions.remove = (id) => {
+  const m = id ? findMsg(id) : null
+  popup(
+    m ? 'Удалить сообщение?' : 'Удалить переписку?',
+    `<p>${m ? 'При удалении только у себя остальные по-прежнему увидят сообщение.' : 'Новые сообщения появятся в отдельной истории.'}</p>${row('hide', 'Trash2', 'Только у меня', id)}${!m || m.sender === me ? row('erase', 'Trash2', room().title ? 'Удалить у всех' : 'Удалить у обоих', id, 'danger') : ''}`,
+  )
+}
+const deleting = async (id, both) => {
+  if (both && !confirm('Удалить без возможности восстановления?')) return
+  if (!id) {
+    await rpc('clear_dm', { dest: current, for_all: both })
+    modal.close()
+    return select('')
+  }
+  await command(both ? 'delete' : 'hide', { mid: Number(id) })
+  modal.close()
+  messages = messages.filter((m) => m.id !== Number(id))
+  for (const m of messages) if (m.parent === Number(id)) m.quote = null
+  if (id == edit?.id || id == reply?.id) actions.cancel()
+  paint()
+  lastUpdate = ''
+  await refresh()
+}
+actions.erase = (id) => deleting(id, true)
+actions.hide = (id) => deleting(id, false)
+
+actions.roomMenu = () => {
+  const r = room()
+  popup(
+    title(r),
+    row('info', 'Info', r.peer ? 'Профиль' : 'Информация', r.id) +
+      row('lookup', 'Search', 'Поиск сообщений') +
+      row('lookup', 'Paperclip', 'Медиа и файлы', 'media') +
+      (r.kind === 'global'
+        ? ''
+        : row('pref', r.pinned ? 'PinOff' : 'Pin', r.pinned ? 'Открепить чат' : 'Закрепить чат', 'pin')) +
+      row(
+        'pref',
+        r.muted ? 'Bell' : 'BellOff',
+        r.muted ? 'Включить уведомления' : 'Отключить уведомления',
+        'mute',
+      ) +
+      (r.pin_text && canPin(r) ? row('pinMsg', 'PinOff', 'Открепить сообщение', r.pinned_id) : '') +
+      (r.peer ? row('remove', 'Trash2', 'Удалить чат…', '', 'danger') : ''),
+  )
+}
+actions.pref = async (op) => {
+  await command(op, { dest: current, val: String(!(op === 'pin' ? room().pinned : room().muted)) })
+  modal.close()
+  await refresh()
+}
+actions.lookup = (mode) => {
+  const dest = current,
+    media = mode === 'media'
+  popup(
+    media ? 'Вложения' : 'Поиск по переписке',
+    `<input type="search" id="query" placeholder="${media ? 'По подписи или имени файла' : 'Введите текст'}"><div id="found"></div>`,
+  )
+  let gen = 0
+  const out = $('#found')
+  async function run(before_id = null) {
+    const term = $('#query')?.value.trim()
+    if (term === undefined) return
+    const n = ++gen
+    if (!term && !media) {
+      out.innerHTML = empty('Поиск по всей доступной истории чата')
+      return
+    }
+    const hits = await rpc('matches', { dest, term, media, before_id })
+    await people(hits.map((x) => x.sender))
+    if (n !== gen) return
+    if (!before_id) out.innerHTML = ''
+    $('#further', out)?.remove()
+    out.insertAdjacentHTML(
+      'beforeend',
+      hits
+        .map(
+          (m) =>
+            `<button class="user" ${act('jump', m.id)}>${avatar(m.sender)}<span class="grow"><b>${E(name(m.sender))}</b><small>${E(m.body)}</small></span><time>${shortDate(m.sent)}</time></button>`,
+        )
+        .join('') || empty('Больше ничего нет'),
+    )
+    if (hits.length === 40) {
+      out.insertAdjacentHTML('beforeend', '<button id="further" class="secondary">Показать ещё</button>')
+      $('#further', out).onclick = () => run(hits.at(-1).id)
+    }
+  }
+  let timer
+  $('#query').oninput = () => {
+    clearTimeout(timer)
+    gen++
+    timer = setTimeout(() => run(), 250)
+  }
+  $('#query').focus()
+  run()
+}
+actions.settings = () => {
+  const light = document.documentElement.dataset.theme === 'light'
+  popup(
+    'Настройки',
+    person(me) +
+      row('editProfile', 'Pencil', 'Изменить профиль') +
+      row('saved', 'Bookmark', 'Избранное') +
+      row('black', 'ShieldBan', 'Чёрный список') +
+      row(
+        'alerts',
+        alerts ? 'BellOff' : 'Bell',
+        alerts ? 'Выключить уведомления браузера' : 'Уведомления при открытой вкладке',
+      ) +
+      row('theme', light ? 'Moon' : 'Sun', light ? 'Тёмная тема' : 'Светлая тема') +
+      row(
+        'pattern',
+        'Palette',
+        document.documentElement.classList.contains('plain') ? 'Вернуть узор чата' : 'Убрать узор чата',
+      ) +
+      (demo
+        ? row('alternate', 'Users', 'Демо · Сменить аккаунт')
+        : row('logout', 'LogOut', 'Выйти на этом устройстве', '', 'danger')) +
+      '<p class="hint">SANEK · 3.0<br>Сообщения хранятся на сервере без сквозного шифрования.</p>',
+  )
+}
+actions.alternate = () => location.assign('?as=' + (me.endsWith('1') ? 2 : 1))
+actions.theme = () => {
+  const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
+  document.documentElement.dataset.theme = t
+  localStorage.setItem('sanek-theme', t)
+  actions.settings()
+}
+document.documentElement.classList.toggle('plain', localStorage.getItem('plain') === '1')
+actions.pattern = () => {
+  localStorage.setItem('plain', document.documentElement.classList.toggle('plain') ? '1' : '0')
+  actions.settings()
+}
+actions.mention = async (tag) => {
+  const users = await rpc('directory_v3', { term: tag })
+  const p = users.find((p) => p.nick === tag.toLowerCase())
+  if (!p) return info('Ник не найден')
+  return actions.profile(p.id)
+}
+actions.profile = async (id) => {
+  const p = await rpc('person_card', { target: id })
+  if (!p) return info('Профиль удалён')
+  profiles.set(id, p)
+  const r = p.rating,
+    self = id === me
+  popup(
+    self ? 'Мой профиль' : 'Профиль',
+    `<div class="identity">${avatar(id)}<h2>${E(p.display_name)}</h2><small>${E(nick(id))}</small></div>
+ <div class="vote">${[1, -1].map((v, i) => `<button class="${r.mine === v ? 'selected' : ''}" ${act('vote', id + ':' + (r.mine === v ? 0 : v))} ${self ? 'disabled' : ''}>${I(i ? 'ThumbsDown' : 'ThumbsUp', 19)} ${i ? r.dislikes : r.likes}</button>`).join('')}</div>
+ ${p.bio ? `<p class="about">${E(p.bio)}</p>` : ''}
+ ${p.birth ? `<p class="birth">${I('Calendar', 17)} ${p.birth.split('-').reverse().join('.')} ${!p.visible ? '· только вы' : ''}</p>` : ''}
+ ${self ? primary('editProfile', 'Изменить профиль') + row('black', 'ShieldBan', 'Чёрный список') : (p.blocked ? '' : primary('dm', 'Написать', id)) + row(p.blocked ? 'unblock' : 'block', 'Ban', p.blocked ? 'Разблокировать' : 'В чёрный список', id, p.blocked ? '' : 'danger')}`,
+  )
+}
+actions.vote = async (value) => {
+  const [target, val] = value.split(':')
+  await command('vote', { target, val })
+  await actions.profile(target)
+}
+actions.black = async () => {
+  const ids = await command('blocks')
+  await people(ids)
+  popup('Чёрный список', ids.map(person).join('') || empty('Здесь пока никого нет'))
+}
+for (const op of ['block', 'unblock'])
+  actions[op] = async (target) => {
+    await command(op, { target })
+    messages = []
+    lastUpdate = ''
+    await refresh(true)
+    await actions.profile(target)
+  }
+actions.dm = async (id) => {
+  const rid = await rpc('open_chat', { label: null, invited: [id] })
+  if (!rooms.find((x) => x.id === rid))
+    forcedChat = { id: rid, title: null, peer: id, kind: 'chat', unread: 0, writable: true }
+  await select(rid)
+}
+actions.editProfile = async () => {
+  const p = await rpc('person_card', { target: me })
+  let picture = p.avatar
+  popup(
+    'Изменить профиль',
+    `<form class="stack" id="editForm">
+ <div class="face"><label id="photoPick" title="Выбрать фото"><span id="preview">${avatar(me)}</span><input id="pic" type="file" accept="image/png,image/jpeg,image/webp" hidden><span>${I('Camera', 17)}</span></label>
+ <button type="button" class="link" id="noPic">Убрать фото</button></div>
+ <label>Имя<input name="label" required maxlength="40" value="${E(p.display_name)}"></label>
+ <label>О себе<textarea name="about" rows="3" maxlength="300" placeholder="Несколько слов о вас">${E(p.bio)}</textarea></label>
+ <label>Дата рождения<input type="date" name="dob" value="${E(p.birth)}" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}"></label>
+ <label class="inline"><input name="visible" type="checkbox" ${p.visible ? 'checked' : ''}>Показывать дату в профиле</label>
+ <button class="primary">Сохранить</button></form>`,
+  )
+  $('#pic').onchange = async (e) => {
+    const form = $('#editForm')
+    busy(form, true)
+    try {
+      picture = await encode(e.target.files[0], true)
+      $('#preview', form).innerHTML = `<span class="ava"><img alt="" src="${picture}"></span>`
+    } finally {
+      busy(form, false)
+    }
+  }
+  $('#noPic').onclick = () => {
+    picture = null
+    $('#pic').value = ''
+    $('#preview').innerHTML = avatar('', p.display_name)
+  }
+  $('#editForm').onsubmit = async (e) => {
+    e.preventDefault()
+    const form = e.target,
+      f = Object.fromEntries(new FormData(form))
+    if (!f.label.trim()) return info('Введите имя')
+    busy(form, true)
+    try {
+      await rpc('save_profile', {
+        label: f.label.trim(),
+        about: f.about.trim(),
+        image_data: picture,
+        dob: f.dob || null,
+        show_birth: !!f.visible,
+      })
+      await actions.profile(me)
+      account()
+      renderList()
+      paint()
+    } finally {
+      busy(form, false)
+    }
+  }
+}
+actions.info = async (id) => {
+  const r = rooms.find((x) => x.id === id)
+  if (!r) return
+  if (r.peer) return actions.profile(r.peer)
+  const isOwner = r.creator === me && r.kind !== 'saved',
+    priv = r.kind === 'chat'
+  const members = r.kind === 'global' || r.kind === 'saved' ? [] : await command('members', { dest: id })
+  const tools = isOwner
+    ? row('rename', 'Pencil', 'Переименовать') +
+      (priv ? row('invite', 'UserPlus', 'Добавить участника') : '') +
+      row('eraseRoom', 'Trash2', 'Удалить для всех…', '', 'danger')
+    : members.length
+      ? row('leave', 'LogOut', r.kind === 'channel' ? 'Отписаться' : 'Выйти из группы', '', 'danger')
+      : ''
+  popup(
+    'Информация',
+    `<div class="identity">${badge(r)}<h2>${E(title(r))}</h2><small>${E(kind(r))}</small></div>
+ ${r.kind === 'global' ? '<p>Это общий чат всех пользователей SANEK. Выйти из него нельзя.</p>' : ''}
+ ${['public_group', 'channel'].includes(r.kind) ? row('share', 'Link', 'Скопировать ссылку', r.id) : ''}${row('lookup', 'Paperclip', 'Медиа и файлы', 'media')}${tools}
+ <div id="members"></div>`,
+  )
+  const out = $('#members')
+  if (members.length) out.innerHTML = '<h3>Участники · ' + members.length + '</h3>'
+  const batch = async () => {
+    const ids = members.splice(0, 40)
+    await people(ids)
+    $('#morePeople', out)?.remove()
+    out.insertAdjacentHTML(
+      'beforeend',
+      ids
+        .map(
+          (x) =>
+            `<div class="line">${person(x)}${x === r.creator ? I('Star', 17) : isOwner && priv ? btn('kick', 'X', 'Исключить', x) : ''}</div>`,
+        )
+        .join(''),
+    )
+    if (members.length) {
+      out.insertAdjacentHTML('beforeend', '<button id="morePeople" class="secondary">Ещё</button>')
+      $('#morePeople', out).onclick = batch
+    }
+  }
+  await batch()
+}
+async function manage(action, arg) {
+  const dest = current
+  await rpc('manage_room', { dest, action, arg })
+  modal.close()
+  if (action === 'erase') return select('')
+  await refresh(true)
+  await actions.info(dest)
+}
+actions.kick = (id) => {
+  if (confirm('Убрать участника из группы?')) return manage('remove', id)
+}
+actions.invite = () => actions.create('invite')
+actions.add = (id) => manage('invite', id)
+actions.rename = () => {
+  popup(
+    'Название',
+    `<form class="stack"><input maxlength="60" required value="${E(room().title)}"><button class="primary">Сохранить</button></form>`,
+  )
+  $('form', modal).onsubmit = (e) => {
+    e.preventDefault()
+    manage('rename', $('input', modal).value.trim())
+  }
+}
+actions.eraseRoom = () => {
+  const r = room()
+  popup(
+    'Удалить для всех?',
+    `<p>История и вложения будут удалены безвозвратно. Введите название для подтверждения: <b>${E(r.title)}</b></p><form class="stack"><input required autocomplete="off"><button class="secondary danger">Удалить навсегда</button></form>`,
+  )
+  $('form', modal).onsubmit = (e) => {
+    e.preventDefault()
+    if ($('input', modal).value === r.title) manage('erase', r.title)
+    else info('Название не совпадает')
+  }
+}
+actions.leave = async () => {
+  if (!confirm('Покинуть чат? Для повторного входа в скрытую группу потребуется приглашение.')) return
+  await rpc('membership', { target: current, joining: false })
+  await select('')
+}
+actions.create = async (mode = '') => {
+  const invite = mode === 'invite'
+  popup(
+    invite ? 'Добавить участников' : 'Новая беседа',
+    `<div class="stack">
+ ${
+   invite
+     ? ''
+     : `<div class="kinds">${[
+         ['dm', 'MessageCircle', 'Личные'],
+         ['private', 'LockKeyhole', 'Скрытая'],
+         ['public', 'Users', 'Группы'],
+         ['channel', 'Megaphone', 'Каналы'],
+       ]
+         .map(([id, i, t]) => `<button data-kind="${id}">${I(i)}${t}</button>`)
+         .join('')}</div>`
+ }
+ <small id="hint"></small>
+ <form id="maker" class="stack" hidden><input id="label" required maxlength="60" placeholder="Название"><button class="primary">Создать</button></form>
+ <input id="term" placeholder="Поиск по нику или имени" type="search" autocomplete="off">
+ <div id="results"></div></div>`,
+  )
+  const chosen = new Set(),
+    out = $('#results'),
+    term = $('#term'),
+    maker = $('#maker')
+  let type = invite ? 'invite' : tab === 'channels' ? 'channel' : tab === 'groups' ? 'public' : 'dm',
+    n = 0,
+    timer
+  const existing = invite ? await command('members', { dest: current }) : []
+  async function search() {
+    const gen = ++n,
+      q = term.value.trim().replace(/^@/, '')
+    if (type === 'public' || type === 'channel') {
+      const items = await rpc('channels', { term: q, as_group: type === 'public' })
+      if (gen !== n) return
+      out.innerHTML =
+        items
+          .map(
+            (x) =>
+              `<button class="user" ${act(x.joined ? 'select' : 'join', x.id)}>${avatar(x.id, x.title, type === 'public' ? 'Users' : 'Megaphone')}<span class="grow"><b>${E(x.title)}</b><small>Участников · ${x.subscribers}</small></span><em>${x.joined ? 'Открыть' : type === 'public' ? 'Вступить' : 'Подписаться'}</em></button>`,
+          )
+          .join('') || empty('По вашему запросу ничего нет')
+    } else {
+      const result = (await rpc('directory_v3', { term: q })).filter(
+        (p) => p.id !== me && !existing.includes(p.id),
+      )
+      if (gen !== n) return
+      cache(result)
+      out.innerHTML =
+        result
+          .map(
+            (p) =>
+              `<div class="line">${type === 'private' ? `<input type="checkbox" aria-label="Выбрать ${E(p.nick)}" value="${p.id}" ${chosen.has(p.id) ? 'checked' : ''}>` : ''}${person(p.id)}${invite ? btn('add', 'Plus', 'Добавить', p.id) : type === 'dm' ? btn('dm', 'MessageCircle', 'Написать', p.id) : ''}</div>`,
+          )
+          .join('') || empty('Пользователи не найдены')
+    }
+  }
+  const set = (t) => {
+    type = t
+    chosen.clear()
+    $$('[data-kind]', modal).forEach((b) => b.classList.toggle('selected', b.dataset.kind === type))
+    maker.hidden = invite || type === 'dm'
+    $('button', maker).textContent = type === 'channel' ? 'Создать канал' : 'Создать группу'
+    $('#hint').textContent = {
+      dm: 'Найдите собеседника по имени или @нику.',
+      private: 'Скрытая группа видна только приглашённым. Отметьте участников.',
+      public: 'Публичную группу можно найти по названию и вступить без приглашения.',
+      channel: 'Писать может только автор канала. Подписаться может каждый.',
+      invite: 'Нажмите плюс рядом с участником.',
+    }[type]
+    term.placeholder = ['channel', 'public'].includes(type) ? 'Поиск по названию' : 'Поиск по нику или имени'
+    term.value = filter
+    search()
+  }
+  $$('[data-kind]', modal).forEach((b) => (b.onclick = () => set(b.dataset.kind)))
+  out.onchange = (e) => {
+    chosen[e.target.checked ? 'add' : 'delete'](e.target.value)
+    $('button', maker).textContent = 'Создать группу · ' + chosen.size
+  }
+  term.oninput = () => {
+    clearTimeout(timer)
+    timer = setTimeout(search, 180)
+  }
+  maker.onsubmit = async (e) => {
+    e.preventDefault()
+    const label = $('#label').value.trim()
+    if (!label || (type === 'private' && !chosen.size)) return info('Укажите название и участников')
+    busy(maker, true)
+    try {
+      const id =
+        type === 'private'
+          ? await rpc('open_chat', { label, invited: [...chosen] })
+          : await rpc('create_channel', { label, as_group: type === 'public' })
+      await select(id)
+    } finally {
+      busy(maker, false)
+    }
+  }
+  set(type)
+}
+actions.join = async (target) => {
+  await rpc('membership', { target, joining: true })
+  await select(target)
+}
+
+function poll(m) {
+  if (!m.choices) return ''
+  const total = (m.totals || []).reduce((a, b) => a + b.n, 0)
+  return `<div class="poll"><small>${m.ended ? 'Опрос завершён' : 'Открытый опрос · один вариант'}</small>
+ ${m.choices
+   .map((choice, i) => {
+     const votes = m.totals?.find((x) => x.choice === i + 1)
+     const percent = total ? Math.round(((votes?.n || 0) * 100) / total) : 0
+     return `<button ${act('votePoll', m.id + ':' + (votes?.mine ? 0 : i + 1))} ${m.ended ? 'disabled' : ''} style="--pct:${percent}%">
+ ${votes?.mine ? I('Check', 17) : ''}<span>${E(choice)}</span><b>${percent}%</b></button>`
+   })
+   .join('')}<small>Голосов: ${total}</small></div>`
+}
+actions.votePoll = async (value) => {
+  const [mid, pick] = value.split(':')
+  if (pick === '-1' && !confirm('Завершить опрос? Возобновить его будет нельзя.')) return
+  await rpc('poll_vote', { mid: Number(mid), pick: Number(pick) })
+  modal.close()
+  await updateAt(mid)
+}
+actions.poll = () => {
+  const dest = current,
+    request_id = uid()
+  popup(
+    'Создать опрос',
+    `<form class="stack" id="pollForm">
+ <label>Вопрос<input name="question" placeholder="Например, когда встречаемся?" maxlength="220" required></label>
+ <div class="stack" id="variants"></div>
+ <button type="button" class="link" id="addOption">+ Добавить вариант</button>
+ <small>Открытое голосование. Можно выбрать один ответ и изменить его до завершения опроса. Голоса доступны участникам чата.</small>
+ <button class="primary">Опубликовать</button></form>`,
+  )
+  const add = () => {
+    const i = $$('#variants input').length + 1
+    $('#variants').insertAdjacentHTML(
+      'beforeend',
+      `<input placeholder="Вариант ${i}" maxlength="90" ${i < 3 ? 'required' : ''}>`,
+    )
+    if (i === 8) $('#addOption').hidden = true
+  }
+  add()
+  add()
+  $('#addOption').onclick = add
+  $('#pollForm').onsubmit = async (e) => {
+    e.preventDefault()
+    const form = e.target,
+      options = $$('#variants input')
+        .map((x) => x.value.trim())
+        .filter(Boolean)
+    busy(form, true)
+    try {
+      await rpc('publish_poll', { dest, request_id, question: form.elements.question.value.trim(), options })
+      modal.close()
+      await refresh(true)
+    } finally {
+      busy(form, false)
+    }
+  }
+}
+actions.pick = () => {
+  modal.close()
+  $('#upload').click()
+}
+actions.attach = () => {
+  if (edit || recording) return info('Сначала завершите текущее действие')
+  const r = room()
+  popup(
+    'Вложение',
+    row('pick', 'Paperclip', 'Фото или файл') +
+      (r.title && r.kind !== 'saved' ? row('poll', 'CheckCheck', 'Создать опрос') : '') +
+      '<p class="hint">Фото JPG, PNG и WebP до 12 МБ сжимаются перед отправкой. Другие файлы до 2 МБ.</p>',
+  )
+}
+actions.share = async (id) => {
+  const link = new URL(location.pathname, location.origin)
+  link.searchParams.set('chat', id)
+  await navigator.clipboard.writeText(link.href)
+  info('Ссылка скопирована')
+}
+async function followLink() {
+  const link = new URL(location.href)
+  const id = link.searchParams.get('chat') || sessionStorage.getItem('sanek-invite')
+  if (!id || !/^[a-f0-9-]{36}$/.test(id)) return
+  link.searchParams.delete('chat')
+  history.replaceState(null, '', link.href)
+  sessionStorage.removeItem('sanek-invite')
+  const r = await rpc('community', { target: id })
+  if (!r) return info('Ссылка недоступна')
+  if (r.joined) return select(id)
+  popup(
+    'Приглашение',
+    `<div class="identity">${badge(r)}<h2>${E(r.title)}</h2><small>${kind(r)} · ${r.amount}</small></div>${primary('join', r.kind === 'channel' ? 'Подписаться' : 'Вступить в группу', id)}`,
+  )
+}
+let alerts = localStorage.getItem('sanek-notify') === '1'
+actions.alerts = async () => {
+  if (!alerts) {
+    if (!('Notification' in window) || (await Notification.requestPermission()) !== 'granted')
+      return info('Уведомления недоступны. Проверьте разрешения браузера.')
+  }
+  alerts = !alerts
+  localStorage.setItem('sanek-notify', alerts ? '1' : '0')
+  actions.settings()
+}
+function notifyChats(next) {
+  if (
+    !alerts ||
+    !document.hidden ||
+    !rooms.length ||
+    !('Notification' in window) ||
+    Notification.permission !== 'granted'
+  )
+    return
+  for (const r of next) {
+    const old = rooms.find((x) => x.id === r.id)
+    if (!r.unread || r.muted || r.sender === me || r.latest <= (old?.latest || 0)) continue
+    try {
+      const alert = new Notification('SANEK · ' + title(r), { body: 'Новое сообщение', tag: 'sanek-' + r.id })
+      alert.onclick = () => {
+        window.focus()
+        modal.close()
+        select(r.id)
+        alert.close()
+      }
+    } catch {}
+  }
+}
+
+start().catch((e) => bootError(message(e)))
