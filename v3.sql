@@ -1,4 +1,4 @@
--- SANEK 3. Run this file only, on top of schema.sql + upgrade.sql.
+-- SANEK 3.1. Run this file only, on top of schema.sql + upgrade.sql.
 begin;
 do $$ begin
  if to_regclass('public.cleared') is null then raise exception 'Сначала выполните upgrade.sql (SANEK 2)'; end if;
@@ -214,6 +214,7 @@ create or replace function public.send_post(dest uuid, txt text, request_id uuid
 declare uid uuid:=auth.uid(); result bigint; orig public.messages; item public.attachments; buf bytea; fname text; fmt text;
 begin
  if uid is null or not public.can_send(dest) then raise exception 'Отправка недоступна'; end if;
+ if image_data is not null and length(image_data)>260000 then raise exception 'Слишком большое фото'; end if;
  if request_id is null then raise exception 'Укажите ключ отправки'; end if;
  perform pg_advisory_xact_lock(hashtext(uid::text));
  select id into result from public.messages where sender=uid and nonce=request_id;
@@ -352,11 +353,96 @@ begin
  end case;
  return 'true'::jsonb;
 end $$;
+-- SANEK 3.1. Counters stay outside the API schema and are updated atomically.
+create schema if not exists sanek_private;
+revoke all on schema sanek_private from public,anon,authenticated;
+create table if not exists sanek_private.usage_windows (
+ actor uuid not null references public.profiles(id) on delete cascade,
+ scope text not null,
+ started timestamptz not null,
+ total integer not null,
+ primary key(actor,scope)
+);
+alter table sanek_private.usage_windows enable row level security;
+revoke all on sanek_private.usage_windows from public,anon,authenticated;
+create or replace function sanek_private.consume(actor_id uuid, category text, seconds integer, ceiling integer)
+returns void language plpgsql security definer set search_path='' as $$
+declare stamp timestamptz:=clock_timestamp(); window_size interval:=make_interval(secs=>seconds);
+begin
+ insert into sanek_private.usage_windows as w(actor,scope,started,total)
+ values(actor_id,category,stamp,1)
+ on conflict (actor,scope) do update set
+ started=case when w.started+window_size<=stamp then stamp else w.started end,
+ total=case when w.started+window_size<=stamp then 1 else w.total+1 end
+ where w.started+window_size<=stamp or w.total<ceiling;
+ if not found then raise exception 'Слишком часто. Повторите через несколько секунд.' using errcode='P0001'; end if;
+end $$;
+revoke all on function sanek_private.consume(uuid,text,integer,integer) from public,anon,authenticated;
+
+create or replace function sanek_private.guard_changes() returns trigger
+ language plpgsql security definer set search_path='' as $$
+declare uid uuid:=auth.uid();
+begin
+ -- Trusted administrative imports have no Auth identity. Client writes additionally require RLS.
+ if uid is null then return new; end if;
+ if tg_table_name='rooms' then
+  if new.kind<>'saved' then perform sanek_private.consume(uid,'rooms',60,6); end if;
+ elsif tg_table_name='messages' then
+  if new.sender<>uid or not public.can_send(new.room) then raise exception 'Нет доступа к отправке'; end if;
+  if tg_op='INSERT' then
+   perform sanek_private.consume(uid,'posts',10,18);
+   perform sanek_private.consume(uid,'minute',60,80);
+   if new.photo is not null then
+    perform sanek_private.consume(uid,'pictures',60,12);
+    if coalesce((select sum(octet_length(photo)) from public.messages where sender=uid and photo is not null),0)
+       +octet_length(new.photo)>33554432 then raise exception 'Лимит фото 32 МБ. Удалите старые фотографии.'; end if;
+   end if;
+  else perform sanek_private.consume(uid,'edits',10,16); end if;
+ elsif tg_table_name='reactions' then
+  perform sanek_private.consume(uid,'react',10,30);
+ elsif tg_table_name='ballots' then
+  perform sanek_private.consume(uid,'poll',10,20);
+ end if;
+ return new;
+end $$;
+revoke all on function sanek_private.guard_changes() from public,anon,authenticated;
+drop trigger if exists sanek_posts on public.messages;
+create trigger sanek_posts after insert or update of body on public.messages for each row execute function sanek_private.guard_changes();
+drop trigger if exists sanek_rooms on public.rooms;
+create trigger sanek_rooms after insert on public.rooms for each row execute function sanek_private.guard_changes();
+drop trigger if exists sanek_reactions on public.reactions;
+create trigger sanek_reactions after insert or update on public.reactions for each row execute function sanek_private.guard_changes();
+drop trigger if exists sanek_ballots on public.ballots;
+create trigger sanek_ballots after insert or update on public.ballots for each row execute function sanek_private.guard_changes();
+
+-- An authenticated session needs a completed profile to see the global room.
+alter policy participants on public.rooms using(
+ (kind='global' and exists(select from public.profiles where id=auth.uid()))
+ or members @> array[auth.uid()]);
+revoke all on function public.stamp_edit(),public.bump_reaction(),public.bump_room() from public,anon,authenticated;
+
+-- Limit grants to the exact API signatures installed by this application.
 do $$ declare fn regprocedure;
 begin
- for fn in select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid=p.pronamespace
- where n.nspname='public' and p.proname in ('publish_poll','poll_vote','community','notebook','manage_room','stamp_edit','bump_reaction','react','send_post','get_file','pulse','inbox','photos','timeline','matches','directory_v3','person_card','save_profile','chat_action')
- loop
+ foreach fn in array array[
+ 'public.publish_poll(uuid,text,text[],uuid)'::regprocedure,
+ 'public.poll_vote(bigint,integer)'::regprocedure,
+ 'public.community(uuid)'::regprocedure,
+ 'public.notebook()'::regprocedure,
+ 'public.manage_room(uuid,text,text)'::regprocedure,
+ 'public.react(bigint,text)'::regprocedure,
+ 'public.send_post(uuid,text,uuid,bigint,text,jsonb,bigint)'::regprocedure,
+ 'public.get_file(bigint)'::regprocedure,
+ 'public.pulse(uuid,bigint,boolean)'::regprocedure,
+ 'public.inbox()'::regprocedure,
+ 'public.photos(bigint[])'::regprocedure,
+ 'public.timeline(uuid,bigint,bigint,bigint)'::regprocedure,
+ 'public.matches(uuid,text,boolean,bigint)'::regprocedure,
+ 'public.directory_v3(uuid[],text)'::regprocedure,
+ 'public.person_card(uuid)'::regprocedure,
+ 'public.save_profile(text,text,text,date,boolean)'::regprocedure,
+ 'public.chat_action(text,uuid,bigint,uuid,text)'::regprocedure
+ ] loop
  execute format('revoke all on function %s from public,anon',fn);
  execute format('grant execute on function %s to authenticated',fn);
  end loop;

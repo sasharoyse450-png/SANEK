@@ -1547,3 +1547,10 @@ dialog > header {
 @media (min-width: 500px) and (max-width: 760px) {
   .flight { transform: translate(225px, 190px) scale(.6); }
 }
+.outbound {
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}

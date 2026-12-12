@@ -5,7 +5,7 @@ const db = new PGlite()
 const ids = [1, 2, 3].map((i) => '00000000-0000-4000-8000-00000000000' + i)
 const login = (i) => db.exec("set app.uid='" + ids[i] + "'")
 await db.exec(
-  "create role anon; create role authenticated; create schema auth; grant usage on schema auth to authenticated; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql stable as $$ select current_setting('app.uid')::uuid $$; create publication supabase_realtime;",
+  "create role anon; create role authenticated; create schema auth; grant usage on schema auth to authenticated; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('app.uid',true),'')::uuid $$; create publication supabase_realtime;",
 )
 await db.exec(readFileSync('schema.sql', 'utf8'))
 for (const id of ids) await db.query('insert into auth.users values($1)', [id])
@@ -176,7 +176,15 @@ assert.equal((await timeline(channel)).at(-1).totals[0].choice, 2)
 await assert.rejects(act('edit', { mid: poll, val: 'другой вопрос' }))
 await call('poll_vote', { mid: poll, pick: -1 })
 await assert.rejects(call('poll_vote', { mid: poll, pick: 1 }))
-for (let i = 0; i < 80; i++) await write(book, { txt: 'long' + i })
+// Pagination fixtures are administrative imports. The permission tests use normal users.
+await db.exec("reset role; set app.uid=''")
+await query(
+  "insert into public.messages(room,sender,body) select $1,$2,'long'||n from generate_series(0,79) n",
+  book,
+  ids[0],
+)
+await db.exec('set role authenticated')
+await login(0)
 const lastPage = await timeline(book)
 const prior = await call('timeline', { dest: book, older: lastPage[0].id })
 assert.equal(prior.length, 36)
@@ -186,5 +194,28 @@ const context = await call('timeline', { dest: book, focus: match.id })
 assert.ok(context.some((m) => m.id === match.id))
 assert.equal(context.at(-1).body, 'long51')
 
+// Explicit API permissions, private counter isolation, per-user limits and expiry.
+await db.exec('reset role; set role anon')
+await assert.rejects(call('inbox'), /permission denied/)
+await assert.rejects(call('timeline', { dest: globalRoom }), /permission denied/)
+await assert.rejects(query('select * from public.profiles'), /permission denied/)
+await db.exec('reset role; set role authenticated')
+await db.exec("set app.uid='00000000-0000-4000-8000-000000000099'")
+assert.equal((await timeline(globalRoom)).length, 0)
+await login(2)
+await assert.rejects(query('select * from sanek_private.usage_windows'), /permission denied/)
+await db.exec('reset role; truncate table sanek_private.usage_windows; set role authenticated')
+for (let i = 0; i < 18; i++) await write(globalRoom)
+await assert.rejects(write(globalRoom), /Слишком часто/)
+await login(1)
+await write(globalRoom)
+for (let i = 0; i < 6; i++) await call('create_channel', { label: 'Test ' + i, as_group: true })
+await assert.rejects(call('create_channel', { label: 'Limit', as_group: true }), /Слишком часто/)
+await login(2)
+await db.exec(
+  "reset role; update sanek_private.usage_windows set started=now()-interval '61 seconds'; set role authenticated",
+)
+await write(globalRoom)
+console.log('SANEK 3.1 · permissions and limits OK')
 await db.close()
 console.log('SANEK 3 · SQL tests passed')

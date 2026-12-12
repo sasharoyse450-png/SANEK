@@ -112,12 +112,13 @@ function message(e) {
     return 'Нет связи с сервером. Проверьте подключение.'
   if (/Invalid login/.test(s)) return 'Неверная почта или пароль'
   if (/not confirmed/.test(s)) return 'Подтвердите адрес по ссылке из письма'
-  if (/already registered/.test(s)) return 'Почта уже используется'
+  if (/already registered/i.test(s)) return 'Проверьте почту или воспользуйтесь восстановлением пароля.'
   if (/rate limit/.test(s)) return 'Слишком много попыток. Попробуйте позже.'
   if (/duplicate key/.test(s)) return 'Этот ник уже занят'
   if (/could not find the function|schema cache/i.test(s))
     return 'База ещё не обновлена. Владельцу нужно выполнить v3.sql в Supabase.'
-  return s.slice(0, 180)
+  if (demo || /^[А-ЯЁ]/.test(s)) return s.slice(0, 180)
+  return 'Не удалось выполнить действие. Повторите попытку.'
 }
 function fail(e) {
   if (e?.name !== 'AbortError') info(message(e))
@@ -250,13 +251,33 @@ actions.reveal = (_, b) => {
   b.title = b.ariaLabel = p.type === 'password' ? 'Показать пароль' : 'Скрыть пароль'
 }
 let signingOut = false
-actions.logout = async () => {
+function endLocalSession() {
   signingOut = true
-  sessionStorage.removeItem('sanek-invite')
-  sessionStorage.removeItem('drafts-' + me)
-  if (!demo) await data(db.auth.signOut({ scope: 'local' }))
+  clearTimeout(markTimer)
+  clearTimeout(syncTimer)
+  seq++
+  if (recording) stopRecording(false)
+  drafts.clear()
+  for (const ref of blobs.values()) URL.revokeObjectURL(ref)
+  blobs.clear()
+  profiles.clear()
+  rooms = []
+  messages = []
+  modal.close()
+  app.replaceChildren()
+  try {
+    sessionStorage.removeItem('sanek-invite')
+    sessionStorage.removeItem('drafts-' + me)
+  } catch {}
   location.replace(location.pathname)
 }
+actions.logout = async () => {
+  if (!demo) await data(db.auth.signOut({ scope: 'local' }))
+  if (!signingOut) endLocalSession()
+}
+window.addEventListener('pageshow', (e) => {
+  if (!demo && e.persisted) location.reload()
+})
 actions.retry = () => location.reload()
 function bootError(text) {
   app.innerHTML = `<div class="gate"><div class="setup stack">${logo}<h2>Не удалось открыть чаты</h2><p>${E(text)}</p>${primary('retry', 'Обновить страницу')}${db ? row('logout', 'LogOut', 'Выйти из аккаунта') : ''}</div></div>`
@@ -274,8 +295,9 @@ async function start() {
     if (!session) return auth()
     me = session.user.id
     if (recovering) return auth('recovery')
-    db.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') location.replace(location.pathname)
+    db.auth.onAuthStateChange((event, next) => {
+      if (!signingOut && (event === 'SIGNED_OUT' || (next?.user?.id && next.user.id !== me)))
+        endLocalSession()
     })
   }
   const own = await rpc('person_card', { target: me })
@@ -630,13 +652,60 @@ function mark() {
     }
   }, 350)
 }
+// Parse the exact destination, then show its canonical host before leaving SANEK.
+function webAddress(text) {
+  if (
+    !/^https?:\/\//i.test(text) ||
+    /[\u0000-\u0020\\\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u.test(text)
+  )
+    return null
+  try {
+    const u = new URL(text)
+    if (!u.hostname || u.username || u.password || !['https:', 'http:'].includes(u.protocol)) return null
+    return u
+  } catch {
+    return null
+  }
+}
+actions.openLink = (value) => {
+  const u = webAddress(value)
+  if (!u) return info('Не удалось проверить адрес')
+  const weak = u.protocol !== 'https:'
+  popup(
+    'Переход по ссылке',
+    `<p>Вы покидаете SANEK. Проверьте адрес сайта.</p>
+     <p><b dir="ltr">${E(u.host)}</b></p>
+     ${weak ? '<p class="danger">Соединение без HTTPS. Не вводите личные данные.</p>' : ''}
+     <p class="about" dir="ltr">${E(u.href)}</p>
+     <a class="choice" href="${E(u.href)}" target="_blank" rel="noopener noreferrer nofollow">${I('Link')} Открыть сайт</a>
+     ${primary('close', 'Отмена')}`,
+  )
+}
+function safeFileName(raw) {
+  // Retain a simple name on all platforms. Other formats are saved for manual review.
+  const text =
+    String(raw || 'file')
+      .normalize('NFKC')
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff<>:"/\\|?*]/gu, '_')
+      .trim()
+      .replace(/^\.+|[. ]+$/g, '')
+      .slice(0, 140) || 'file'
+  const name = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(text) ? '_' + text : text
+  return /\.(txt|pdf|png|jpe?g|gif|webp|bmp|mp[34]|mov|m4a|ogg|wav|webm|flac|docx|xlsx|pptx|odt|ods|zip|7z|download)$/i.test(
+    name,
+  )
+    ? name
+    : name + '.download'
+}
 function rich(text) {
   return String(text)
     .split(/(https?:\/\/[^\s<>"'«»]+|@[a-z0-9_]{3,24})/gi)
     .map((s, i) => {
       if (i % 2 === 0) return E(s)
       if (s.startsWith('@')) return `<button class="mention" ${act('mention', s.slice(1))}>${E(s)}</button>`
-      return `<a target="_blank" rel="noopener noreferrer nofollow" href="${E(s)}">${E(s)}</a>`
+      const address = webAddress(s)
+      if (!address) return E(s)
+      return `<button dir="ltr" class="mention outbound" ${act('openLink', address.href)}>${E(address.href)}</button>`
     })
     .join('')
 }
@@ -645,7 +714,7 @@ function attachment(m) {
   if (!m.filename) return ''
   if (m.format !== 'file' && blobs.has(m.id))
     return `<audio controls preload="metadata" src="${blobs.get(m.id)}"></audio>`
-  return `<button class="file" ${act('getFile', m.id)}>${I(m.format === 'file' ? 'FileText' : 'AudioLines', 27)}<span class="grow"><b>${m.format === 'file' ? E(m.filename) : 'Голосовое сообщение'}</b><small>${fileSize(m.bytes)}</small></span>${I('Download', 18)}</button>`
+  return `<button class="file" ${act('getFile', m.id)}>${I(m.format === 'file' ? 'FileText' : 'AudioLines', 27)}<span class="grow"><b>${m.format === 'file' ? E(safeFileName(m.filename)) : 'Голосовое сообщение'}</b><small>${fileSize(m.bytes)}</small></span>${I('Download', 18)}</button>`
 }
 const findMsg = (id) => messages.find((x) => x.id === Number(id))
 function bubble(m, prev, r) {
@@ -708,6 +777,7 @@ function paint(follow = false) {
   log.innerHTML =
     html ||
     `<div class="blank">${badge(r)}<b>${E(title(r))}</b><span>${r.kind === 'saved' ? 'Отправляйте сюда заметки и важные сообщения' : r.writable ? 'Напишите первое сообщение' : 'Публикаций пока нет'}</span></div>`
+  for (const el of $$('[data-percent]', log)) el.style.setProperty('--pct', Number(el.dataset.percent) + '%')
   for (const a of $$('audio', log)) {
     const prev = playing.find((p) => p[0] === a.src)
     if (prev) {
@@ -947,7 +1017,7 @@ async function chooseFile(file, voice) {
       f.onerror = () => no(f.error)
       f.readAsDataURL(file)
     })
-    const label = voice ? 'Голосовое сообщение' : file.name.slice(0, 150)
+    const label = voice ? 'Голосовое сообщение' : safeFileName(file.name)
     result = {
       label,
       file: { name: voice ? 'voice.' + voice.split('/')[1] : label, type: voice || 'file', data },
@@ -1035,7 +1105,7 @@ actions.getFile = async (id) => {
     await el?.play().catch(() => info('Этот браузер не воспроизводит формат записи'))
   } else {
     const a = document.createElement('a')
-    a.download = m.filename.replace(/[\\/\u202a-\u202e]/g, '_')
+    a.download = safeFileName(m.filename)
     a.href = ref
     a.click()
     setTimeout(() => URL.revokeObjectURL(ref), 30000)
@@ -1248,7 +1318,7 @@ actions.settings = () => {
       (demo
         ? row('alternate', 'Users', 'Демо · Сменить аккаунт')
         : row('logout', 'LogOut', 'Выйти на этом устройстве', '', 'danger')) +
-      '<p class="hint">SANEK · 3.0<br>Сообщения хранятся на сервере без сквозного шифрования.</p>',
+      '<p class="hint">SANEK · 3.1<br>Сообщения хранятся на сервере без сквозного шифрования.</p>',
   )
 }
 actions.alternate = () => location.assign('?as=' + (me.endsWith('1') ? 2 : 1))
@@ -1557,7 +1627,7 @@ function poll(m) {
    .map((choice, i) => {
      const votes = m.totals?.find((x) => x.choice === i + 1)
      const percent = total ? Math.round(((votes?.n || 0) * 100) / total) : 0
-     return `<button ${act('votePoll', m.id + ':' + (votes?.mine ? 0 : i + 1))} ${m.ended ? 'disabled' : ''} style="--pct:${percent}%">
+     return `<button ${act('votePoll', m.id + ':' + (votes?.mine ? 0 : i + 1))} ${m.ended ? 'disabled' : ''} data-percent="${percent}">
  ${votes?.mine ? I('Check', 17) : ''}<span>${E(choice)}</span><b>${percent}%</b></button>`
    })
    .join('')}<small>Голосов: ${total}</small></div>`

@@ -1,25 +1,60 @@
-import {defineConfig, loadEnv} from 'vite'
-import {readFileSync} from 'node:fs'
-import {check} from './config.mjs'
+import { defineConfig, loadEnv } from 'vite'
+import { readFileSync } from 'node:fs'
+import { check } from './config.mjs'
 
-export default defineConfig(({mode,command})=>{
-  const env=loadEnv(mode,process.cwd(),'VITE_')
-  const issue=check(env.VITE_SUPABASE_URL,env.VITE_SUPABASE_PUBLISHABLE_KEY)
-  if(command==='build'&&mode!=='lan'&&issue)throw Error(issue)
+export default defineConfig(({ mode, command }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_')
+  const issue = check(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_PUBLISHABLE_KEY)
+  if (command === 'build' && mode !== 'lan' && issue) throw Error(issue)
   return {
-    define:{
-      'import.meta.env.VITE_SUPABASE_URL':JSON.stringify(issue?'':env.VITE_SUPABASE_URL),
-      'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY':JSON.stringify(issue?'':env.VITE_SUPABASE_PUBLISHABLE_KEY),
-      __CONFIG_ERROR__:JSON.stringify(issue)
+    build: { assetsInlineLimit: 0 },
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(issue ? '' : env.VITE_SUPABASE_URL),
+      'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify(
+        issue ? '' : env.VITE_SUPABASE_PUBLISHABLE_KEY,
+      ),
+      __CONFIG_ERROR__: JSON.stringify(issue),
     },
-    plugins:[{
-      name:'license-notices',
-      apply:'build',
-      generateBundle(){
-        const libs=['@fontsource-variable/manrope','lucide','@supabase/supabase-js']
-        const source=libs.map(name=>name+'\n'+readFileSync('node_modules/'+name+'/LICENSE','utf8')).join('\n\n')
-        this.emitFile({type:'asset',fileName:'licenses.txt',source})
-      }
-    }]
+    plugins: [
+      {
+        name: 'sanek-page-policy',
+        apply: 'build',
+        transformIndexHtml(html) {
+          if (mode === 'lan') return html
+          const origin = new URL(env.VITE_SUPABASE_URL).origin
+          const policy = [
+            "default-src 'none'",
+            "base-uri 'none'",
+            "object-src 'none'",
+            "frame-src 'none'",
+            "form-action 'self'",
+            "script-src 'self'",
+            "script-src-attr 'none'",
+            "style-src 'self'",
+            "font-src 'self'",
+            "img-src 'self' data: blob:",
+            'media-src blob:',
+            "worker-src 'none'",
+            "connect-src 'self' " + origin + ' ' + origin.replace('https:', 'wss:'),
+          ].join('; ')
+          return html.replace(
+            '<head>',
+            '<head><meta http-equiv="Content-Security-Policy" content="' + policy + '">',
+          )
+        },
+      },
+      {
+        name: 'license-notices',
+        apply: 'build',
+        generateBundle() {
+          const libs = ['@fontsource-variable/manrope', 'lucide', '@supabase/supabase-js']
+          const source = libs
+            .map((name) => name + '\n' + readFileSync('node_modules/' + name + '/LICENSE', 'utf8'))
+            .join('\n\n')
+          this.emitFile({ type: 'asset', fileName: 'licenses.txt', source })
+        },
+      },
+    ],
   }
 })
+
