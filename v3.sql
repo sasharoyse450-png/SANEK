@@ -1,3 +1,4 @@
+-- SANEK 5. Run this file only, on top of schema.sql + upgrade.sql.
 begin;
 alter table public.messages add column if not exists official5 boolean default false;
 alter table public.messages add column if not exists vanish timestamptz;
@@ -831,5 +832,120 @@ return result;
 end $$;
 revoke all on function public.active52(uuid,boolean,boolean) from public,anon;
 grant execute on function public.active52(uuid,boolean,boolean) to authenticated;
+alter table public.messages add column if not exists call55 jsonb;
+create index if not exists calls_by_room55 on public.messages(room,sent desc) where call55 is not null;
+create table if not exists sanek_private.calls55(
+ token uuid primary key, room uuid references public.rooms on delete cascade, caller uuid references public.profiles on delete cascade,
+ callee uuid references public.profiles on delete cascade, mode text, started timestamptz default now(),answered boolean default false, connected timestamptz, lastbeat timestamptz default now());
+revoke all on sanek_private.calls55 from public,anon,authenticated;
+create or replace function public.online55() returns jsonb language sql stable security definer set search_path='' as $$
+ select coalesce(jsonb_agg(a.person),'[]') from sanek_private.active52 a
+ where public.allowed4(null,false) and a.person<>auth.uid() and not a.hidden and a.seen>now()-interval '45 seconds'
+ and exists(select from public.rooms r where r.title is null and r.members @> array[auth.uid(),a.person])
+ and not exists(select from public.blocks b where (b.owner=auth.uid() and b.target=a.person) or (b.owner=a.person and b.target=auth.uid()))
+$$;
+create or replace function sanek_private.finish55(k uuid,declined boolean,expired boolean) returns void language plpgsql security definer set search_path='' as $$
+declare c sanek_private.calls55;secs int;state text;label text;prev text:=current_setting('sanek.queued',true);
+begin
+delete from sanek_private.calls55 where token=k returning * into c;
+if not found then return;end if;
+delete from sanek_private.rtc5 s where s.room=c.room and strpos(s.data,k::text)>0;
+if exists(select from public.blocks b where b.owner in (c.caller,c.callee) and b.target in (c.caller,c.callee)) then return;end if;
+secs:=greatest(0,floor(extract(epoch from ((case when expired then c.lastbeat else now() end)-c.connected)))::int);
+state:=case when c.connected is not null then 'done' when declined then 'declined' when c.answered then 'failed' else 'missed' end;
+label:=case c.mode when 'video' then 'Видеозвонок' when 'screen' then 'Показ экрана' else 'Аудиозвонок' end;
+perform set_config('sanek.queued','yes',true);
+insert into public.messages(room,sender,body,call55) values(c.room,c.caller,
+label||' · '||case state when 'missed' then 'Без ответа' when 'declined' then 'Отклонён' when 'failed' then 'Нет соединения' else (secs/60)::text||':'||lpad((secs%60)::text,2,'0') end,
+jsonb_build_object('mode',c.mode,'state',state,'started',c.started,'seconds',secs,'callee',c.callee));
+perform set_config('sanek.queued',coalesce(prev,'no'),true);
+end $$;
+create or replace function sanek_private.track55() returns trigger language plpgsql security definer set search_path='' as $$
+declare d jsonb;k uuid;c sanek_private.calls55;
+begin
+if not exists(select from public.rooms where id=new.room and title is null) then return new;end if;
+begin d:=new.data::jsonb;k:=(d->>'key')::uuid;exception when others then return null;end;
+if k is null then return null;end if;
+if d#>>'{desc,type}'='offer' then
+ perform sanek_private.consume(new.sender,'calls',60,10);
+ insert into sanek_private.calls55(token,room,caller,callee,mode) values(k,new.room,new.sender,new.recipient,case when d->>'screen'='true' then 'screen' when d->>'video'='true' then 'video' else 'audio' end) on conflict do nothing;
+ if not found then return null;end if;
+ return new;
+end if;
+select * into c from sanek_private.calls55 where token=k and room=new.room and caller in (new.sender,new.recipient) and callee in (new.sender,new.recipient) for update;
+if not found then return null;end if;
+if d->>'end'='true' then
+ perform sanek_private.finish55(k,new.sender=c.callee and d->>'declined'='true',false);
+elsif d#>>'{desc,type}'='answer' and new.sender=c.callee then
+ update sanek_private.calls55 set answered=true,lastbeat=now() where token=k;
+elsif d->>'connected'='true' then
+ update sanek_private.calls55 set connected=coalesce(connected,now()),lastbeat=now() where token=k and answered;
+ return null;
+end if;
+return new;
+end $$;
+revoke all on function sanek_private.finish55(uuid,boolean,boolean),sanek_private.track55() from public,anon,authenticated;
+drop trigger if exists track55 on sanek_private.rtc5;
+create trigger track55 before insert on sanek_private.rtc5 for each row execute function sanek_private.track55();
+create or replace function public.history55(older bigint default null) returns jsonb language sql stable set search_path='' as $$
+select coalesce(jsonb_agg(to_jsonb(t) order by t.id desc),'[]') from (
+select id,room,sender,call55 from public.messages where call55 is not null and (older is null or id<older) order by id desc limit 50)t
+$$;
+revoke all on function public.history55(bigint),public.online55() from public,anon;
+grant execute on function public.history55(bigint),public.online55() to authenticated;
+create or replace function sanek_private.keep55() returns trigger language plpgsql set search_path='' as $$
+begin if old.call55 is not null then raise exception 'Нельзя редактировать запись звонка'; end if;return new;end $$;
+drop trigger if exists keep55 on public.messages;
+create trigger keep55 before update of body on public.messages for each row execute function sanek_private.keep55();
+
+
+create or replace function public.timeline(dest uuid,older bigint default null,newer bigint default null,focus bigint default null)
+ returns jsonb language sql stable set search_path='' as $$
+ with batch as (
+ (select m.* from public.messages m where m.room=dest and newer is null and (older is null or id<older) and (focus is null or id<=focus)
+ order by m.id desc limit 36)
+ union all
+ (select m.* from public.messages m where m.room=dest and m.id>coalesce(focus,newer) order by m.id limit 36)
+ )
+ select coalesce(jsonb_agg(to_jsonb(t) order by t.id),'[]'::jsonb) from (
+ select m.id,m.body,m.sender,m.sent,(m.photo is not null) has_photo,m.edited,m.copied,m.parent,m.nonce,
+ m.choices,m.ended,m.vanish,m.official5,m.call55,
+ case when m.choices is not null then (select jsonb_agg(to_jsonb(totals)) from
+ (select b.choice,count(*) n,bool_or(b.person=auth.uid()) mine from public.ballots b where b.message=m.id group by b.choice) totals) end totals,
+ a.filename,a.bytes,a.format,q.sender quote_author,left(q.body,150) quote,
+ (select jsonb_agg(to_jsonb(s)) from (select emoji,count(*) n,bool_or(person=auth.uid()) mine from public.reactions where message=m.id group by emoji order by min(person::text)) s) reactions
+ from batch m left join public.messages q on q.id=m.parent and q.room=m.room
+ left join public.attachments a on a.message=m.id) t
+$$;
+create or replace function public.tick4() returns void language plpgsql security definer set search_path='' as $$
+declare job sanek_private.queue; expired55 uuid;
+begin
+ if auth.uid() is not null and exists(select from public.profiles where id=auth.uid()) and public.allowed4(null,false) then
+ insert into sanek_private.presence values(auth.uid(),now()) on conflict(person) do update set seen=now();
+ end if;
+ for expired55 in select token from sanek_private.calls55 where lastbeat<now()-interval '75 seconds' limit 40 for update skip locked loop
+ begin perform sanek_private.finish55(expired55,false,true);
+ exception when others then delete from sanek_private.calls55 where token=expired55;end;
+ end loop;
+ delete from public.messages where vanish<=now();
+ delete from sanek_private.stories where created<=now()-interval '24 hours';
+ delete from sanek_private.links where expires<=now() or remaining<=0;
+ for job in select * from sanek_private.queue where at_time<=now() order by at_time limit 40 for update skip locked loop
+ begin
+ if exists(select from public.rooms r where r.id=job.dest and (r.kind='global' or job.person=any(r.members)) and
+ (r.title is not null or not exists(select from public.blocks b where b.owner=any(r.members) and b.target=any(r.members)))) then
+ perform set_config('sanek.queued','yes',true);
+ insert into public.messages(sender,room,body) values(job.person,job.dest,job.body);
+ perform set_config('sanek.queued','no',true);
+ end if;
+ delete from sanek_private.queue where id=job.id;
+ exception when others then
+ if job.at_time<now()-interval '24 hours' then delete from sanek_private.queue where id=job.id; end if;
+ end;
+ end loop;
+end $$;
 notify pgrst,'reload schema';
 commit;
+
+
+

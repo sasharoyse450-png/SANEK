@@ -321,7 +321,7 @@ async function start() {
  document.addEventListener('keydown',unlock52)
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll5()})
  window.addEventListener('online',poll5)
- beat52();setInterval(beat52,15000);document.addEventListener('visibilitychange',beat52);poll5();setInterval(poll5,2500)
+ update55();setInterval(update55,15000);document.addEventListener('visibilitychange',update55);beat52();setInterval(beat52,15000);document.addEventListener('visibilitychange',beat52);poll5();setInterval(poll5,2500)
   book = await rpc('notebook')
   shell()
   await refresh(true)
@@ -382,7 +382,7 @@ async function hydrate(batch) {
 }
 function shell() {
   app.innerHTML = `<aside>
- <header>${logo}<span class="grow"></span>${btn('stories4', 'Globe2', 'Истории')}${btn('folders4', 'Bookmark', 'Папки')}${btn('create', 'SquarePen', 'Новый чат', '', 'accent')}</header>
+ <header>${logo}<span class="grow"></span>${btn('history55','Phone','История звонков')}${btn('stories4', 'Globe2', 'Истории')}${btn('folders4', 'Bookmark', 'Папки')}${btn('create', 'SquarePen', 'Новый чат', '', 'accent')}</header>
  <label class="find">${I('Search', 19)}<input id="filter" type="search" autocomplete="off" placeholder="Поиск чатов" aria-label="Поиск чатов"></label>
  <div id="tabs"></div><nav></nav>
  <footer></footer></aside>
@@ -491,7 +491,7 @@ function renderList() {
               ? E(prefix + preview4(r.snippet))
               : E(kind(r))
         return `<button class="conversation ${current === r.id ? 'active' : ''}" ${act('select', r.id)}>
- ${badge(r)}<span class="grow"><span class="line"><b class="grow">${E(title(r))}</b>${r.muted ? I('BellOff', 14) : ''}<time>${r.sent ? shortDate(r.sent) : ''}</time></span>
+ ${r.peer?`<span class="contact55">${badge(r)}${online55.has(r.peer)?'<i aria-label="В сети" title="В сети"></i>':''}</span>`:badge(r)}<span class="grow"><span class="line"><b class="grow">${E(title(r))}</b>${r.muted ? I('BellOff', 14) : ''}<time>${r.sent ? shortDate(r.sent) : ''}</time></span>
  <span class="line"><span class="grow excerpt">${preview}</span>${r.unread ? `<span class="count ${r.muted ? 'muted' : ''}">${r.unread > 99 ? '99+' : r.unread}</span>` : r.pinned || r.kind === 'global' ? I('Pin', 15) : ''}</span>
  </span></button>`
       })
@@ -833,7 +833,7 @@ function bubble(m, prev, r) {
     .join('')
   return `<div class="msg ${mine ? 'mine' : ''} ${grouped ? 'grouped' : ''}" data-mid="${m.id}">
  ${show ? `<div class="avSlot">${grouped ? '' : `<button ${act('profile', m.sender)}>${avatar(m.sender)}</button>`}</div>` : ''}
- <article>${m.official5 ? '<strong>📢 ' + E(title(r)) + '</strong>' : ''}${author}${m.copied ? '<small class="fwd">' + I('Forward', 14) + ' Переслано</small>' : ''}${quote}${img}${attachment(m)}<div class="body">${text}${poll(m)}<time title="${E(new Date(m.sent).toLocaleString('ru'))}">${m.edited ? 'изм. ' : ''}${time(m.sent)} ${checks}</time></div>${reacts ? '<div class="reactions">' + reacts + '</div>' : ''}</article>
+ <article>${m.official5 ? '<strong>📢 ' + E(title(r)) + '</strong>' : ''}${author}${m.copied ? '<small class="fwd">' + I('Forward', 14) + ' Переслано</small>' : ''}${quote}${img}${attachment(m)}<div class="body">${m.call55?callLabel55(m):text}${poll(m)}<time title="${E(new Date(m.sent).toLocaleString('ru'))}">${m.edited ? 'изм. ' : ''}${time(m.sent)} ${checks}</time></div>${reacts ? '<div class="reactions">' + reacts + '</div>' : ''}</article>
  <div class="tools">${btn('msgMenu', 'Ellipsis', 'Действия', m.id)}${r.writable ? btn('reply', 'Reply', 'Ответить', m.id, 'quick') : ''}</div></div>`
 }
 function paint(follow = false) {
@@ -988,7 +988,7 @@ function bindInput() {
       e.preventDefault()
       if (input().value.trim() || upload) $('#composer').requestSubmit()
     } else if (e.key === 'ArrowUp' && !input().value && !edit && !reply && !upload) {
-      const m = messages.findLast((x) => x.sender === me && !x.choices)
+      const m = messages.findLast((x) => x.sender === me && !x.choices && !x.call55)
       if (m) actions.edit(m.id)
     }
   }
@@ -1255,7 +1255,7 @@ actions.msgMenu = (id) => {
  ${r.kind === 'saved' ? '' : row('keep', 'Bookmark', 'Сохранить в избранное', id)}
  ${row('copy', 'Copy', 'Копировать текст', id)}
  ${m.sender === me && m.choices && !m.ended ? row('votePoll', 'Check', 'Завершить опрос', id + ':-1') : ''}
- ${m.sender === me && r.writable && !m.choices ? row('edit', 'Pencil', 'Изменить', id) : ''}
+ ${m.sender === me && r.writable && !m.choices && !m.call55 ? row('edit', 'Pencil', 'Изменить', id) : ''}
  ${canPin(r) ? row('pinMsg', r.pinned_id === m.id ? 'PinOff' : 'Pin', r.pinned_id === m.id ? 'Открепить' : 'Закрепить в чате', id) : ''}
  ${row('remove', 'Trash2', 'Удалить…', id, 'danger')}`,
   )
@@ -1435,10 +1435,10 @@ actions.section51=id=>{
  const light=document.documentElement.dataset.theme==='light'
  const menu=[
  ()=>row('editProfile','Pencil','Изменить профиль')+row('gallery5','Music2','Фото, музыка и их видимость',me)+row('uid41','Copy','Скопировать мой UID')+(demo?row('alternate','Users','Демо · Сменить аккаунт'):row('logout','LogOut','Выйти на этом устройстве','','danger')),
- ()=>row('theme',light?'Moon':'Sun',light?'Тёмная тема':'Светлая тема')+row('pattern','Palette',document.documentElement.classList.contains('plain')?'Вернуть узор чата':'Убрать узор чата')+row('saved','Bookmark','Избранное')+row('queue4','Calendar','Отложенные')+row('stories4','Globe2','Истории')+row('discover5','Megaphone','Рекомендации каналов')+row('archive5','Download','Офлайн-копия'),
+ ()=>row('theme',light?'Moon':'Sun',light?'Тёмная тема':'Светлая тема')+row('pattern','Palette',document.documentElement.classList.contains('plain')?'Вернуть узор чата':'Убрать узор чата')+row('saved','Bookmark','Избранное')+row('history55','Phone','История звонков')+row('queue4','Calendar','Отложенные')+row('stories4','Globe2','Истории')+row('discover5','Megaphone','Рекомендации каналов')+row('archive5','Download','Офлайн-копия'),
  ()=>row('privacy52','Eye','Видимость статуса в сети')+row('sessions4','LockKeyhole','Устройства и сеансы')+row('black','ShieldBan','Чёрный список')+'<p class="hint">Обычные сообщения хранятся на сервере без сквозного шифрования.</p>',
- ()=>`<div id="permissions51">${['Камера','Микрофон','Уведомления'].map((t,i)=>`<div class="choice">${I(['Camera','Mic','Bell'][i],19)}<span class="grow">${t}</span><small>Проверка…</small></div>`).join('')}</div>`+row('quiet52','Music2',localStorage.getItem('quiet52')==='1'?'Включить звук звонка':'Выключить звук звонка')+row('alerts',alerts?'BellOff':'Bell',alerts?'Выключить оповещения вкладки':'Включить оповещения вкладки')+(vapid5?row('push5','Bell','Push личных сообщений'):'')+row('section51','RefreshCw','Обновить статусы','3')+'<p class="hint">Изменить доступ можно в настройках сайта рядом с адресной строкой. Камера и микрофон запрашиваются при записи или звонке. Для показа экрана выбери окно при запуске демонстрации.</p>',
- ()=> (site4.manager?row('panel4','ShieldBan','Администрирование'):'')+(site4.role==='owner'?row('options5','Settings2','Настройки сайта')+row('badge5','Palette','Название и цвет роли'):'')+row('help5','MessageCircle','Поддержка и апелляции')+row('install5','Download','Установить SANEK')+'<p class="hint">SANEK · 5.4</p>'
+ ()=>`<div id="permissions51">${['Камера','Микрофон','Уведомления'].map((t,i)=>`<button type="button" class="choice" ${act("perm55",i)}>${I(['Camera','Mic','Bell'][i],19)}<span class="grow">${t}</span><small>Проверка…</small>${I("ChevronRight",15)}</button>`).join('')}</div>`+row('quiet52','Music2',localStorage.getItem('quiet52')==='1'?'Включить звук звонка':'Выключить звук звонка')+row('alerts',alerts?'BellOff':'Bell',alerts?'Выключить оповещения вкладки':'Включить оповещения вкладки')+(vapid5?row('push5','Bell','Push личных сообщений'):'')+row('section51','RefreshCw','Обновить статусы','3')+'<p class="hint">Нажми на строку, чтобы запросить доступ или узнать, как изменить разрешение. При проверке камера или микрофон включатся на мгновение без записи. Для показа экрана выбери окно при запуске демонстрации.</p>',
+ ()=> (site4.manager?row('panel4','ShieldBan','Администрирование'):'')+(site4.role==='owner'?row('options5','Settings2','Настройки сайта')+row('badge5','Palette','Название и цвет роли'):'')+row('help5','MessageCircle','Поддержка и апелляции')+row('install5','Download','Установить SANEK')+'<p class="hint">SANEK · 5.5</p>'
  ]
  popup(sections51()[id][1],row('settings','ArrowLeft','Все настройки')+menu[id](),'prefs51')
  if(+id===3)readPermissions51()
@@ -2882,6 +2882,45 @@ const signal5 = (c, data) =>
   rpc('rtc5', { dest: c.room, target: c.sender, val: JSON.stringify({ ...data, key: c.key }) })
 
 
+
+let online55=new Set()
+async function update55(){
+ if(document.hidden)return
+ try{online55=new Set(await rpc('online55'))}catch{online55.clear()}
+ if($('nav'))renderList()
+}
+function duration55(seconds){
+ const t=Math.floor(seconds)
+ return [Math.floor(t/3600),Math.floor(t/60)%60,t%60].slice(t>=3600?0:1).map(n=>String(n).padStart(2,'0')).join(':')
+}
+function callLabel55(m){
+ const c=m.call55,mine=m.sender===me
+ const kind={video:'Видеозвонок',audio:'Аудиозвонок',screen:'Показ экрана'}[c.mode]
+ const state=c.state==='missed'?(mine?'Без ответа':'Пропущенный звонок'):c.state==='declined'?'Отклонён':c.state==='failed'?'Нет соединения':duration55(c.seconds)
+ return `<span class="log55 ${!mine&&c.state==='missed'?'lost55':''}">${I(c.mode==='video'?'Video':c.mode==='screen'?'Eye':'Phone',17)} ${kind} · ${state}</span><small>${mine?'Исходящий':'Входящий'} · ${new Date(c.started).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</small>`
+}
+actions.history55=async older=>{
+ const rows=await rpc('history55',{older:older?Number(older):null})
+ const peer=m=>m.sender===me?m.call55.callee:m.sender
+ await people(rows.map(peer))
+ popup('История звонков',(older?R4('history55','К последним звонкам','','ArrowLeft'):'')+(rows.map(m=>`<button class="choice logrow55" ${act('select',m.room)}>${avatar(peer(m))}<span class="grow"><b>${E(name(peer(m)))}</b>${callLabel55(m)}</span></button>`).join('')||empty('Звонков пока нет'))+(rows.length===50?R4('history55','Ранее',rows.at(-1).id,'ChevronDown'):''))
+}
+actions.perm55=async id=>{
+ const i=Number(id),label=['Камера','Микрофон','Уведомления'][i],s=$$('#permissions51 small')[i]?.dataset.state
+ const hint=()=>popup(label,code4('Открой настройки сайта через значок слева от адреса → «Разрешения» → «'+label+'». Выбери «Разрешить», «Спрашивать» или «Заблокировать». Если доступа всё ещё нет, проверь разрешения самого браузера в настройках устройства.')+R4('section51','Назад к разрешениям','3','ArrowLeft'))
+ if(s==='denied'||s==='granted')return hint()
+ try{
+ if(i===2){if(!window.Notification)return hint();await Notification.requestPermission()}
+ else{
+ const stream=await navigator.mediaDevices.getUserMedia({video:i===0,audio:i===1})
+ stream.getTracks().forEach(t=>t.stop())
+ info(label+' · доступ проверен, устройство выключено')
+ }
+ }catch(e){if(e.name==='NotFoundError')info('Устройство не найдено');else return hint()}
+ if($('#permissions51'))await readPermissions51()
+}
+
+
 const presence52=new Map()
 function status52(id){
  const p=presence52.get(id)
@@ -2964,18 +3003,18 @@ function ring52(c){
 actions.quiet52=()=>{localStorage.setItem('quiet52',localStorage.getItem('quiet52')==='1'?'0':'1');actions.section51('3')}
 
 
-function stop5(notify = true) {
+function stop5(notify = true,declined=false) {
   const c = call5
   if (!c) return
   call5 = null
   silence52(c)
-  clearTimeout(c.timer)
+  clearTimeout(c.timer);clearInterval(c.clock55);clearInterval(c.ping55)
   c.pc?.close()
   c.stream?.getTracks().forEach((t) => t.stop())
   $('#call5')?.remove()
-  if (notify) signal5(c, { end: true }).catch(() => {})
+  if (notify) signal5(c,{end:true,declined}).then(()=>schedule()).catch(()=>info('Не удалось передать завершение вызова'));else schedule()
 }
-actions.hang5 = () => stop5()
+actions.hang5 = () => stop5(true,!!call5?.ring)
 function dock5(c, incoming) {
   const el = document.createElement('div')
   el.id = 'call5'
@@ -3042,7 +3081,12 @@ async function connect5(c, answer) {
       if (c !== call5) return
       if (pc.connectionState === 'connected') {
         clearTimeout(c.timer)
-        $('#call5 small').textContent = 'Подключено'
+        if(!c.clock55){
+ const since=Date.now()
+ const ping=()=>signal5(c,{connected:true}).catch(()=>{})
+ ping();c.ping55=setInterval(ping,20000)
+ const show=()=>{if(call5===c)$('#call5 small').textContent='Подключено · '+duration55((Date.now()-since)/1000)}
+ show();c.clock55=setInterval(show,1000)}
       }
       if (['failed', 'closed'].includes(pc.connectionState)){stop5();info('Соединение прервано. Проверьте сеть. Для некоторых сетей нужен TURN-сервер.')}
     }

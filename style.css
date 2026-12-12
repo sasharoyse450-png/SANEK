@@ -1804,3 +1804,11 @@ dialog.ring52{padding:26px 20px;width:min(370px,94vw);text-align:center}
  #head .user small{font-size:11.5px}
 }
 @media(max-width:350px){#head .ava{display:none}}
+
+.contact55{position:relative;display:inline-flex;flex:none}
+.contact55 i{position:absolute;bottom:0;right:0;width:14px;height:14px;border:2px solid var(--panel);background:#22cc73;border-radius:50%}
+.log55,.logrow55{display:flex;align-items:center;gap:7px}
+.log55{font-weight:650;font-size:13px}
+.logrow55 small,.msg .log55+small{display:block;font-size:12px;opacity:.8}
+.lost55{color:var(--error)}
+#permissions51 button{width:100%}
