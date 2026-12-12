@@ -1437,8 +1437,8 @@ actions.section51=id=>{
  ()=>row('editProfile','Pencil','Изменить профиль')+row('gallery5','Music2','Фото, музыка и их видимость',me)+row('uid41','Copy','Скопировать мой UID')+(demo?row('alternate','Users','Демо · Сменить аккаунт'):row('logout','LogOut','Выйти на этом устройстве','','danger')),
  ()=>row('theme',light?'Moon':'Sun',light?'Тёмная тема':'Светлая тема')+row('pattern','Palette',document.documentElement.classList.contains('plain')?'Вернуть узор чата':'Убрать узор чата')+row('saved','Bookmark','Избранное')+row('history55','Phone','История звонков')+row('queue4','Calendar','Отложенные')+row('stories4','Globe2','Истории')+row('discover5','Megaphone','Рекомендации каналов')+row('archive5','Download','Офлайн-копия'),
  ()=>row('privacy52','Eye','Видимость статуса в сети')+row('sessions4','LockKeyhole','Устройства и сеансы')+row('black','ShieldBan','Чёрный список')+'<p class="hint">Обычные сообщения хранятся на сервере без сквозного шифрования.</p>',
- ()=>`<div id="permissions51">${['Камера','Микрофон','Уведомления'].map((t,i)=>`<button type="button" class="choice" ${act("perm55",i)}>${I(['Camera','Mic','Bell'][i],19)}<span class="grow">${t}</span><small>Проверка…</small>${I("ChevronRight",15)}</button>`).join('')}</div>`+row('quiet52','Music2',localStorage.getItem('quiet52')==='1'?'Включить звук звонка':'Выключить звук звонка')+row('alerts',alerts?'BellOff':'Bell',alerts?'Выключить оповещения вкладки':'Включить оповещения вкладки')+(vapid5?row('push5','Bell','Push личных сообщений'):'')+row('section51','RefreshCw','Обновить статусы','3')+'<p class="hint">Нажми на строку, чтобы запросить доступ или узнать, как изменить разрешение. При проверке камера или микрофон включатся на мгновение без записи. Для показа экрана выбери окно при запуске демонстрации.</p>',
- ()=> (site4.manager?row('panel4','ShieldBan','Администрирование'):'')+(site4.role==='owner'?row('options5','Settings2','Настройки сайта')+row('badge5','Palette','Название и цвет роли'):'')+row('help5','MessageCircle','Поддержка и апелляции')+row('install5','Download','Установить SANEK')+'<p class="hint">SANEK · 5.5</p>'
+ ()=>`<div id="permissions51">${['Камера','Микрофон','Уведомления'].map((t,i)=>`<button type="button" class="choice" ${act("perm55",i)}>${I(['Camera','Mic','Bell'][i],19)}<span class="grow">${t}</span><small>Проверка…</small>${I("ChevronRight",15)}</button>`).join('')}</div>`+row('quiet52','Music2',localStorage.getItem('quiet52')==='1'?'Включить звук звонка':'Выключить звук звонка')+row('alerts',alerts?'BellOff':'Bell',alerts?'Выключить оповещения вкладки':'Включить оповещения вкладки')+(vapid5?row('push5','Bell','Push личных сообщений'):'')+row('section51','RefreshCw','Обновить статусы','3')+'<p class="hint">Выбери устройство и нажми «Запросить доступ повторно». При проверке камера или микрофон включатся на мгновение без записи. Для показа экрана выбери окно при запуске демонстрации.</p>',
+ ()=> (site4.manager?row('panel4','ShieldBan','Администрирование'):'')+(site4.role==='owner'?row('options5','Settings2','Настройки сайта')+row('badge5','Palette','Название и цвет роли'):'')+row('help5','MessageCircle','Поддержка и апелляции')+row('install5','Download','Установить SANEK')+'<p class="hint">SANEK · 5.6</p>'
  ]
  popup(sections51()[id][1],row('settings','ArrowLeft','Все настройки')+menu[id](),'prefs51')
  if(+id===3)readPermissions51()
@@ -2905,20 +2905,56 @@ actions.history55=async older=>{
  await people(rows.map(peer))
  popup('История звонков',(older?R4('history55','К последним звонкам','','ArrowLeft'):'')+(rows.map(m=>`<button class="choice logrow55" ${act('select',m.room)}>${avatar(peer(m))}<span class="grow"><b>${E(name(peer(m)))}</b>${callLabel55(m)}</span></button>`).join('')||empty('Звонков пока нет'))+(rows.length===50?R4('history55','Ранее',rows.at(-1).id,'ChevronDown'):''))
 }
-actions.perm55=async id=>{
- const i=Number(id),label=['Камера','Микрофон','Уведомления'][i],s=$$('#permissions51 small')[i]?.dataset.state
- const hint=()=>popup(label,code4('Открой настройки сайта через значок слева от адреса → «Разрешения» → «'+label+'». Выбери «Разрешить», «Спрашивать» или «Заблокировать». Если доступа всё ещё нет, проверь разрешения самого браузера в настройках устройства.')+R4('section51','Назад к разрешениям','3','ArrowLeft'))
- if(s==='denied'||s==='granted')return hint()
+
+const labels56=['Камера','Микрофон','Уведомления']
+function accessText56(error,label){
+ if(!error)return 'Если системное окно не появляется, измени доступ в браузере.'
+ if(error.name==='NotFoundError')return 'Устройство не найдено. Проверь подключение.'
+ if(['NotReadableError','AbortError'].includes(error.name))return 'Устройство занято. Закрой другие звонки и попробуй снова.'
+ if(error.name==='TypeError')return 'Доступ недоступен. Открой HTTPS-ссылку на SANEK в обычном браузере.'
+ return label+' · доступ не получен. Если браузер сохранил запрет, сначала сними его вручную.'
+}
+function steps56(label){
+ return `<p class="hint">Открой настройки сайта рядом с адресом. В разделе «Разрешения» выбери «${E(label)}» и установи «Разрешить» или «Спрашивать». Вернись сюда и повтори запрос.</p><details><summary>Если на телефоне всё ещё не работает</summary><p class="hint">Проверь разрешения самого браузера в настройках устройства. Если открыл ссылку внутри другого приложения, открой её в Chrome или Safari.</p></details>`
+}
+actions.perm55=id=>{
+ const label=labels56[+id]
+ popup(label,`<p id="result56" role="status">${+id===2?'Браузер может запросить разрешение показывать уведомления.':'Устройство включится на мгновение для проверки. Запись не ведётся.'}</p>`+primary('request56','Запросить доступ повторно',id)+steps56(label)+row('section51','ArrowLeft','Назад к разрешениям','3'))
+}
+actions.request56=async(id,el)=>{
+ const out=$('#result56'),i=+id
+ el.disabled=true
+ out.textContent='Проверяем доступ…'
  try{
- if(i===2){if(!window.Notification)return hint();await Notification.requestPermission()}
- else{
+ if(i===2){
+ if(!window.Notification?.requestPermission){out.textContent='Этот браузер не поддерживает запрос уведомлений.';return}
+ const state=await Notification.requestPermission()
+ out.textContent=state==='granted'?'Уведомления разрешены. Оповещения вкладки включаются отдельно.':state==='denied'?'Уведомления заблокированы. Измени разрешение для сайта.':'Разрешение не выдано. Можно повторить запрос.'
+ }else{
  const stream=await navigator.mediaDevices.getUserMedia({video:i===0,audio:i===1})
  stream.getTracks().forEach(t=>t.stop())
- info(label+' · доступ проверен, устройство выключено')
+ out.textContent=labels56[i]+' · доступ получен. Проверка завершена.'
  }
- }catch(e){if(e.name==='NotFoundError')info('Устройство не найдено');else return hint()}
- if($('#permissions51'))await readPermissions51()
+ }catch(e){out.textContent=accessText56(e,labels56[i])}
+ finally{el.disabled=false}
 }
+function retry56(c,error){
+ if(c.retry)return
+ const dialog=c.retry=document.createElement('dialog')
+ dialog.className='prefs51'
+ const label=c.video?'Камера и микрофон':'Микрофон'
+ dialog.innerHTML=`<header><h2 class="grow">${label}</h2></header><div class="sheet"><p>${E(accessText56(error,label))}</p>${primary('again56',c.offer?'Повторить и ответить':'Повторить звонок')}${c.video&&!c.offer?row('audio56','Phone','Позвонить без камеры'):''}${steps56(label)}${row('hang5','X','Отменить','','danger')}</div>`
+ dialog.oncancel=e=>{e.preventDefault();stop5()}
+ document.body.append(dialog);dialog.showModal()
+}
+actions.again56=async()=>{
+ const c=call5
+ if(!c?.retry)return
+ c.retry.close();c.retry.remove();c.retry=null
+ if(!c.offer){clearTimeout(c.timer);c.timer=setTimeout(()=>{if(call5===c){stop5();info('Нет ответа')}},60000)}
+ await connect5(c,!!c.offer)
+}
+actions.audio56=()=>{if(!call5?.retry||call5.offer)return;call5.video=false;$('#call5 b').textContent=nick(call5.sender)+' · Аудио';return actions.again56()}
 
 
 const presence52=new Map()
@@ -3008,6 +3044,7 @@ function stop5(notify = true,declined=false) {
   if (!c) return
   call5 = null
   silence52(c)
+  if(c.retry){c.retry.close();c.retry.remove()}
   clearTimeout(c.timer);clearInterval(c.clock55);clearInterval(c.ping55)
   c.pc?.close()
   c.stream?.getTracks().forEach((t) => t.stop())
@@ -3103,7 +3140,7 @@ async function connect5(c, answer) {
     if (call5 === c){await signal5(c, { desc: pc.localDescription, screen: c.screen,video:c.video })
     if(!answer&&call5===c&&!c.delivered&&!c.answered)$('#call5 small').textContent='Ожидаем доставки…'}
   } catch (err) {
-    if(c===call5){stop5(answer||stage==='signal');info(c.video&&stage==='media'?'Не удалось включить видео. Проверьте доступ к камере и микрофону или выберите аудиозвонок.':callError53(err,stage,c.screen))}
+    if(c===call5){if(stage==='media'&&!c.screen)return retry56(c,err);stop5(answer||stage==='signal');info(callError53(err,stage,c.screen))}
   }
 }
 actions.track54=(kind,el)=>{
@@ -3241,7 +3278,8 @@ actions.live5 = async (mode) => {
   if (call5 || live5) return info('Завершите текущий сеанс')
   const dest = current
   modal.close()
-  const stream =
+  let stream
+  try{stream =
     mode === 'voice'
       ? await navigator.mediaDevices.getUserMedia({
           audio: { noiseSuppression: true, echoCancellation: true },
@@ -3249,6 +3287,10 @@ actions.live5 = async (mode) => {
       : mode === 'host'
         ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
         : new MediaStream()
+  }catch(err){
+    if(mode!=='voice')throw err
+    return popup('Голосовая комната',code4(accessText56(err,'Микрофон'))+primary('live5','Попробовать снова','voice')+steps56('Микрофон'))
+  }
   if (call5 || live5 || dest !== current) {
     stream.getTracks().forEach((t) => t.stop())
     return
