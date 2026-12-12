@@ -813,6 +813,25 @@ end $$;
 drop trigger if exists enqueue5 on public.messages;
 create trigger enqueue5 after insert on public.messages for each row execute function sanek_private.enqueue5();
 
+
+create table if not exists sanek_private.active52(person uuid primary key references public.profiles on delete cascade,seen timestamptz not null default now(),hidden boolean not null default false);
+revoke all on sanek_private.active52 from public,anon,authenticated;
+create or replace function public.active52(target uuid default null,heartbeat boolean default false,hide boolean default null)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare u uuid:=auth.uid();result jsonb;
+begin
+if u is null or not public.allowed4(null,false) or not exists(select from public.profiles where id=u) then return null;end if;
+if heartbeat or hide is not null then
+insert into sanek_private.active52 as a(person,hidden) values(u,coalesce(hide,false))
+on conflict(person) do update set seen=now(),hidden=coalesce(hide,a.hidden);
+end if;
+if target is null then return null;end if;
+if exists(select from public.blocks b where (b.owner=u and b.target=active52.target) or (b.owner=active52.target and b.target=u)) then return null;end if;
+select jsonb_build_object('seen',a.seen,'online',a.seen>now()-interval '45 seconds','hidden',a.hidden) into result from sanek_private.active52 a where a.person=target and (not a.hidden or u=target);
+return result;
+end $$;
+revoke all on function public.active52(uuid,boolean,boolean) from public,anon;
+grant execute on function public.active52(uuid,boolean,boolean) to authenticated;
 notify pgrst,'reload schema';
 commit;
 

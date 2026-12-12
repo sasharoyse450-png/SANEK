@@ -1765,3 +1765,24 @@ dialog[open],
   display: block;
   color: var(--accent);
 }
+.prefs51 .section51{padding:10px 8px;line-height:1.35}
+.prefs51 .section51>svg:first-child{box-sizing:content-box;padding:9px;border-radius:13px;background:var(--select);color:var(--accent)}
+.prefs51 small{display:block;color:var(--soft);font-size:12px;font-weight:500;line-height:1.45;margin-top:3px}
+.prefs51 .section51 .grow{min-width:0}
+#permissions51 .choice{display:flex;align-items:center}
+#permissions51 [data-state=denied]{color:var(--error)}
+#permissions51 [data-state=granted]{color:var(--accent)}
+
+dialog.ring52{padding:26px 20px;width:min(370px,94vw);text-align:center}
+.ring52::backdrop{background:#080819b8;backdrop-filter:blur(8px)}
+.ring52 small{font-weight:700;color:var(--accent)}
+.ring52 .identity{margin:28px auto;overflow-wrap:anywhere}
+.ring52 .identity h2{margin:22px 0 4px}
+.ring52 .identity h2 + span{color:var(--soft)}
+.ring52 .ava{box-shadow:0 0 0 7px #927aff19,0 0 0 15px #927aff10}
+.buttons52{display:flex;gap:12px}
+.buttons52 button{display:flex;align-items:center;justify-content:center;flex:1;gap:6px;border-radius:16px;padding:14px 0;background:#b8324c;color:white;font-weight:700}
+.buttons52 button+button{background:#08775a}
+
+.online52{color:#25b38a;font-weight:700}#seen52{display:block;margin-top:4px}
+

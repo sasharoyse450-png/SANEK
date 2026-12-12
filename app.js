@@ -317,7 +317,11 @@ async function start() {
   profiles.set(me, own)
   if (!(await gate5())) return
   await init4()
-  setInterval(poll5, 4000)
+  document.addEventListener('pointerdown',unlock52)
+ document.addEventListener('keydown',unlock52)
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll5()})
+ window.addEventListener('online',poll5)
+ beat52();setInterval(beat52,15000);document.addEventListener('visibilitychange',beat52);poll5();setInterval(poll5,2500)
   book = await rpc('notebook')
   shell()
   await refresh(true)
@@ -453,7 +457,7 @@ const isTyping = (r) => new Date(r.typing_until).getTime() > Date.now()
 const typing = () => '<em class="typing">печатает<span>•••</span></em>'
 function renderList() {
   const unread = rooms.reduce((sum, r) => sum + (!r.muted ? r.unread : 0), 0)
-  document.title = (unread ? '(' + unread + ') ' : '') + 'SANEK · Сообщения'
+  if(!call5?.ring) document.title = (unread ? '(' + unread + ') ' : '') + 'SANEK · Сообщения'
   $('#tabs').innerHTML = Object.entries(tabs)
     .map(
       ([id, t]) =>
@@ -525,7 +529,7 @@ function renderHead() {
       : r.kind === 'saved'
         ? 'Видно только вам'
         : kind(r) + ' · ' + r.amount
-  head.innerHTML = `${btn('back', 'ChevronLeft', 'Назад', '', 'back')}<button class="user grow" ${act('info', r.id)}>${badge(r)}<span class="grow"><b>${E(title(r))}</b><small>${isTyping(r) ? typing() : E(sub)}</small></span></button>${btn('lookup', 'Search', 'Поиск сообщений')}${btn('roomMenu', 'EllipsisVertical', 'Меню чата')}`
+  head.innerHTML = `${btn('back', 'ChevronLeft', 'Назад', '', 'back')}<button class="user grow" ${act('info', r.id)}>${badge(r)}<span class="grow"><b>${E(title(r))}</b><small>${isTyping(r) ? typing() : (r.peer&&status52(r.peer))||E(sub)}</small></span></button>${btn('lookup', 'Search', 'Поиск сообщений')}${btn('roomMenu', 'EllipsisVertical', 'Меню чата')}`
   pin.innerHTML = r.pin_text
     ? `<button class="pinned" ${act('jump', r.pinned_id)}>${I('Pin', 18)}<span class="grow"><em>Закреплённое сообщение</em><small>${E(preview4(r.pin_text))}</small></span>${I('ChevronDown', 17)}</button>`
     : ''
@@ -671,6 +675,7 @@ function resetChat(id) {
   updateDown()
 }
 async function select(id) {
+ const peer=rooms.find(x=>x.id===id)?.peer||forcedChat?.peer;if(peer)check52(peer)
   modal.close()
   if (id !== current) resetChat(id)
   else if (id) app.classList.add('opened')
@@ -1412,58 +1417,62 @@ actions.lookup = (mode) => {
   $('#query').focus()
   run()
 }
-actions.settings = () => {
-  const light = document.documentElement.dataset.theme === 'light'
-  popup(
-    'Настройки',
-    person(me) +
-      (site4.manager ? R4('panel4', 'Администрирование', '', 'ShieldBan') : '') +
-      R4('center5', 'Центр SANEK', '', 'Orbit') +
-      R4('uid41', 'Скопировать мой UID', '', 'Copy') +
-      R4('sessions4', 'Устройства', '', 'LockKeyhole') +
-      R4('queue4', 'Отложенные', '', 'Calendar') +
-      R4('stories4', 'Истории', '', 'Globe2') +
-      row('editProfile', 'Pencil', 'Изменить профиль') +
-      row('saved', 'Bookmark', 'Избранное') +
-      row('black', 'ShieldBan', 'Чёрный список') +
-      row(
-        'alerts',
-        alerts ? 'BellOff' : 'Bell',
-        alerts ? 'Выключить уведомления браузера' : 'Уведомления при открытой вкладке',
-      ) +
-      row('theme', light ? 'Moon' : 'Sun', light ? 'Тёмная тема' : 'Светлая тема') +
-      row(
-        'pattern',
-        'Palette',
-        document.documentElement.classList.contains('plain') ? 'Вернуть узор чата' : 'Убрать узор чата',
-      ) +
-      (demo
-        ? row('alternate', 'Users', 'Демо · Сменить аккаунт')
-        : row('logout', 'LogOut', 'Выйти на этом устройстве', '', 'danger')) +
-      '<p class="hint">SANEK · 3.2<br>Сообщения хранятся на сервере без сквозного шифрования.</p>',
-  )
+
+const sections51=()=>[
+ ['UserRound','Профиль','Имя, фото, музыка и UID'],
+ ['MessagesSquare','Чаты и оформление','Тема, избранное и истории'],
+ ['LockKeyhole','Безопасность','Устройства и чёрный список'],
+ ['Bell','Разрешения и уведомления','Камера, микрофон и оповещения'],
+ ['Orbit','Центр SANEK',site4.manager?'Управление сайтом и поддержка':'Поддержка и установка']
+]
+actions.settings=()=>popup('Настройки',person(me)+sections51().map(([icon,label,hint],i)=>
+ `<button type="button" class="choice section51" ${act('section51',i)}>${I(icon,20)}<span class="grow">${label}<small>${hint}</small></span>${I('ChevronRight',16)}</button>`).join(''),'prefs51')
+actions.section51=id=>{
+ const light=document.documentElement.dataset.theme==='light'
+ const menu=[
+ ()=>row('editProfile','Pencil','Изменить профиль')+row('gallery5','Music2','Фото, музыка и их видимость',me)+row('uid41','Copy','Скопировать мой UID')+(demo?row('alternate','Users','Демо · Сменить аккаунт'):row('logout','LogOut','Выйти на этом устройстве','','danger')),
+ ()=>row('theme',light?'Moon':'Sun',light?'Тёмная тема':'Светлая тема')+row('pattern','Palette',document.documentElement.classList.contains('plain')?'Вернуть узор чата':'Убрать узор чата')+row('saved','Bookmark','Избранное')+row('queue4','Calendar','Отложенные')+row('stories4','Globe2','Истории')+row('discover5','Megaphone','Рекомендации каналов')+row('archive5','Download','Офлайн-копия'),
+ ()=>row('privacy52','Eye','Видимость статуса в сети')+row('sessions4','LockKeyhole','Устройства и сеансы')+row('black','ShieldBan','Чёрный список')+'<p class="hint">Обычные сообщения хранятся на сервере без сквозного шифрования.</p>',
+ ()=>`<div id="permissions51">${['Камера','Микрофон','Уведомления'].map((t,i)=>`<div class="choice">${I(['Camera','Mic','Bell'][i],19)}<span class="grow">${t}</span><small>Проверка…</small></div>`).join('')}</div>`+row('quiet52','Music2',localStorage.getItem('quiet52')==='1'?'Включить звук звонка':'Выключить звук звонка')+row('alerts',alerts?'BellOff':'Bell',alerts?'Выключить оповещения вкладки':'Включить оповещения вкладки')+(vapid5?row('push5','Bell','Push личных сообщений'):'')+row('section51','RefreshCw','Обновить статусы','3')+'<p class="hint">Изменить доступ можно в настройках сайта рядом с адресной строкой. Камера и микрофон запрашиваются при записи или звонке. Для показа экрана выбери окно при запуске демонстрации.</p>',
+ ()=> (site4.manager?row('panel4','ShieldBan','Администрирование'):'')+(site4.role==='owner'?row('options5','Settings2','Настройки сайта')+row('badge5','Palette','Название и цвет роли'):'')+row('help5','MessageCircle','Поддержка и апелляции')+row('install5','Download','Установить SANEK')+'<p class="hint">SANEK · 5.1</p>'
+ ]
+ popup(sections51()[id][1],row('settings','ArrowLeft','Все настройки')+menu[id](),'prefs51')
+ if(+id===3)readPermissions51()
 }
+async function readPermissions51(){
+ const nodes=$$('#permissions51 small')
+ await Promise.all(['camera','microphone','notifications'].map(async(name,i)=>{
+ let state
+ try{state=i===2?window.Notification?.permission:(await navigator.permissions.query({name})).state}catch{}
+ nodes[i].textContent=({granted:'Разрешено',denied:'Заблокировано',prompt:'По запросу',default:'По запросу'})[state]||'Нет данных'
+ nodes[i].dataset.state=state||''
+ }))
+}
+window.addEventListener('focus',()=>{if(modal.open&&$('#permissions51'))readPermissions51()})
+
+
 actions.alternate = () => location.assign('?as=' + (me.endsWith('1') ? 2 : 1))
 actions.theme = () => {
   const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
   document.documentElement.dataset.theme = t
   localStorage.setItem('sanek-theme', t)
-  actions.settings()
+  actions.section51('1')
 }
 document.documentElement.classList.toggle('plain', localStorage.getItem('plain') === '1')
 actions.pattern = () => {
   localStorage.setItem('plain', document.documentElement.classList.toggle('plain') ? '1' : '0')
-  actions.settings()
+  actions.section51('1')
 }
 actions.profile = async (id) => {
   const p = await rpc('person_card', { target: id })
   if (!p) return info('Профиль удалён')
   profiles.set(id, p)
-  const r = p.rating,
+  if(id!==me)check52(id)
+ const r = p.rating,
     self = id === me
   popup(
     self ? 'Мой профиль' : 'Профиль',
-    `<div class="identity">${avatar(id)}<h2>${E(p.display_name)}${mark4(id)}${badge5(id)}</h2><small>${E(nick(id))}</small></div>
+    `<div class="identity">${avatar(id)}<h2>${E(p.display_name)}${mark4(id)}${badge5(id)}</h2><small>${E(nick(id))}</small>${self?'':`<small id="seen52" data-person="${E(id)}">${status52(id)}</small>`}</div>
  ${R4('gallery5', 'ID, фотографии и музыка', id, 'Music2')}${self ? '' : R4('report4', 'Пожаловаться', id, 'ShieldBan')}<div class="vote">${[1, -1].map((v, i) => `<button class="${r.mine === v ? 'selected' : ''}" ${act('vote', id + ':' + (r.mine === v ? 0 : v))} ${self ? 'disabled' : ''}>${I(i ? 'ThumbsDown' : 'ThumbsUp', 19)} ${i ? r.dislikes : r.likes}</button>`).join('')}</div>
  ${p.bio ? `<p class="about">${E(p.bio)}</p>` : ''}
  ${p.birth ? `<p class="birth">${I('Calendar', 17)} ${p.birth.split('-').reverse().join('.')} ${!p.visible ? '· только вы' : ''}</p>` : ''}
@@ -1894,7 +1903,7 @@ actions.alerts = async () => {
   }
   alerts = !alerts
   localStorage.setItem('sanek-notify', alerts ? '1' : '0')
-  actions.settings()
+  actions.section51('3')
 }
 function notifyChats(next) {
   if (
@@ -2557,19 +2566,7 @@ const badge5 = (id) => {
   const b = config5.badges?.[id]
   return b ? `<b class="tone${Number(b[1])}"> · ${E(b[0])}</b>` : ''
 }
-actions.center5 = () =>
-  popup(
-    'Центр SANEK',
-    R4('help5', 'Поддержка и апелляции') +
-      R4('discover5', 'Рекомендации каналов') +
-      R4('gallery5', 'Мои фото и музыка', me) +
-      R4('push5', 'Push личных сообщений', '', 'Bell') +
-      R4('install5', 'Установить SANEK', '', 'Download') +
-      R4('archive5', 'Офлайн-копия', '', 'Bookmark') +
-      (site4.role === 'owner'
-        ? R4('options5', 'Настройки сайта') + R4('badge5', 'Название и цвет роли')
-        : ''),
-  )
+actions.center5 = () => actions.section51('4')
 actions.options5 = async () => {
   const val = prompt('Объявление при входе', config5.notice || '')
   if (val === null) return
@@ -2879,10 +2876,95 @@ let call5,
   polling5 = false
 const signal5 = (c, data) =>
   rpc('rtc5', { dest: c.room, target: c.sender, val: JSON.stringify({ ...data, key: c.key }) })
+
+
+const presence52=new Map()
+function status52(id){
+ const p=presence52.get(id)
+ if(!p)return ''
+ const t=new Date(p.seen),now=new Date(),y=new Date();y.setDate(y.getDate()-1)
+ const date=sameDay(t,now)?'сегодня':sameDay(t,y)?'вчера':t.toLocaleDateString('ru')
+ return p.online&&Date.now()-p.received<45000?'<span class="online52">В сети</span>':'Был(а) в сети · '+date+' в '+time(t)
+}
+async function check52(id,heartbeat=false){
+ try{
+ const p=await rpc('active52',{target:id||null,heartbeat})
+ if(!id)return
+ if(p)presence52.set(id,{...p,received:Date.now()});else presence52.delete(id)
+ if(room()?.peer===id)renderHead()
+ const profile=$('#seen52')
+ if(profile?.dataset.person===id)profile.innerHTML=status52(id)
+ }catch{if(id)presence52.delete(id)}
+}
+function beat52(){
+ if(document.hidden&&!call5&&!live5)return
+ const id=room()?.peer,other=$('#seen52')?.dataset.person
+ check52(id,true)
+ if(other&&other!==id)check52(other)
+}
+actions.privacy52=async()=>{
+ const p=await rpc('active52',{target:me,heartbeat:true})
+ if(!p)return
+ if(!confirm(p.hidden?'Показывать другим статус и время последнего посещения?':'Скрыть статус и время последнего посещения от всех?'))return
+ await rpc('active52',{target:me,hide:!p.hidden});info(p.hidden?'Статус открыт':'Статус скрыт')
+}
+
+
+let bell52
+function unlock52(){
+ try{
+ if(!window.AudioContext)return
+ bell52??=new AudioContext()
+ if(bell52.state==='suspended')bell52.resume().catch(()=>{})
+ }catch{}
+}
+function chime52(){
+ if(bell52?.state!=='running')return
+ for(const [offset,hz] of [[0,523],[.23,659],[.46,784]]){
+ const o=bell52.createOscillator(),g=bell52.createGain(),t=bell52.currentTime+offset
+ o.frequency.value=hz
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.09,t+.025);g.gain.exponentialRampToValueAtTime(.0001,t+.36)
+ o.connect(g).connect(bell52.destination);o.start(t);o.stop(t+.37)
+ }
+}
+function silence52(c){
+ if(!c.ring)return
+ clearInterval(c.repeat)
+ c.notice?.close()
+ c.ring.close();c.ring.remove();c.ring=null
+ document.title=c.previousTitle
+}
+function ring52(c){
+ const el=c.ring=document.createElement('dialog')
+ el.className='ring52';el.setAttribute('aria-label','Входящий звонок')
+ el.innerHTML=`<small>${c.screen?'Демонстрация экрана':'Входящий аудиозвонок'}</small><div class="identity">${avatar(c.sender)}<h2></h2><span></span></div><div class="buttons52"><button ${act('hang5')}>${I('X',20)}Отклонить</button><button ${act('answer5')}>${I('Check',20)}Принять</button></div>`
+ function identify(){
+ $('h2',el).textContent=P(c.sender)?name(c.sender):'Пользователь SANEK'
+ $('h2 + span',el).textContent=P(c.sender)?nick(c.sender):''
+ }
+ identify()
+ if(!P(c.sender))people([c.sender]).then(()=>{identify();$('.ava',el).outerHTML=avatar(c.sender)}).catch(()=>{})
+ el.oncancel=e=>{e.preventDefault();stop5()}
+ document.body.append(el);el.showModal()
+ c.previousTitle=document.title
+ const notify=()=>{
+ document.title='☎ Входящий звонок · SANEK'
+ if(alerts&&window.Notification?.permission==='granted'&&!c.notice&&(document.hidden||!document.hasFocus())){
+ try{c.notice=new Notification('SANEK · Входящий звонок',{body:$('h2',el).textContent,tag:'sanek-call'})
+ c.notice.onclick=()=>{window.focus();c.notice.close()}}catch{}
+ }
+ if(localStorage.getItem('quiet52')!=='1')chime52()
+ }
+ notify();c.repeat=setInterval(notify,2600)
+}
+actions.quiet52=()=>{localStorage.setItem('quiet52',localStorage.getItem('quiet52')==='1'?'0':'1');actions.section51('3')}
+
+
 function stop5(notify = true) {
   const c = call5
   if (!c) return
   call5 = null
+  silence52(c)
   clearTimeout(c.timer)
   c.pc?.close()
   c.stream?.getTracks().forEach((t) => t.stop())
@@ -2895,6 +2977,7 @@ function dock5(c, incoming) {
   el.id = 'call5'
   el.innerHTML = `<b>${E(nick(c.sender))} · ${c.screen ? 'Экран' : 'Аудио'}</b><small>${incoming ? 'Входящий вызов' : 'Соединение…'}</small><video autoplay playsinline controls hidden></video>${incoming ? R4('answer5', 'Принять', '', 'Check') : ''}${R4('hang5', 'Завершить', '', 'X')}`
   document.body.append(el)
+  if(incoming){el.hidden=true;ring52(c)}
   c.timer = setTimeout(() => {
     if (call5 === c) stop5()
   }, 60000)
@@ -2956,21 +3039,26 @@ actions.call5 = async (mode) => {
   await connect5(c, false)
 }
 actions.answer5 = async () => {
-  if (!call5) return
-  $('#call5 [data-do=answer5]').remove()
+  if (!call5?.ring) return
+ silence52(call5);modal.close()
+ $('#call5').hidden=false
+ $('#call5 small').textContent='Соединение…'
+ $('#call5 [data-do=answer5]').remove()
   await connect5(call5, true)
 }
 async function poll5() {
-  if (polling5 || (document.hidden && !call5)) return
+  if (polling5) return
   polling5 = true
   try {
     for (const x of await rpc('rtc5')) {
-      const d = JSON.parse(x.data)
-      if (!live5 && !call5 && d.desc?.type === 'offer') {
+      let d
+ try{d=JSON.parse(x.data)}catch{continue}
+ if(!d?.key)continue
+ if (!live5 && !call5 && d.desc?.type === 'offer') {
         const c = (call5 = { sender: x.sender, room: x.room, key: d.key, screen: !!d.screen, offer: d.desc })
         dock5(c, true)
       } else if (call5?.sender === x.sender && call5.key === d.key) {
-        if (d.end) stop5(false)
+        if (d.end){const missed=!!call5.ring;stop5(false);if(missed)info('Пропущенный звонок · '+nick(x.sender))}
         else if (d.desc?.type === 'answer' && call5.pc?.signalingState === 'have-local-offer')
           await call5.pc.setRemoteDescription(d.desc)
       }
@@ -3103,3 +3191,5 @@ window.addEventListener('pagehide', actions.leave5)
 if (!navigator.onLine && localStorage.getItem('offline5'))
   app.innerHTML = '<div class="boot">SANEK · Офлайн' + primary('read5', 'Открыть копию') + '</div>'
 else start().catch((e) => bootError(message(e)))
+
+
