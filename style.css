@@ -1733,18 +1733,6 @@ dialog[open],
   backdrop-filter: blur(24px) saturate(145%);
   background: color-mix(in srgb, var(--panel) 86%, transparent);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .thread[data-wall] #history {
-    animation: appear5 0.24s ease-out;
-  }
-  @keyframes appear5 {
-    from {
-      opacity: 0;
-      transform: translateY(7px);
-    }
-  }
-}
-
 #call5 {
   position: fixed;
   z-index: 900;
@@ -1786,3 +1774,33 @@ dialog.ring52{padding:26px 20px;width:min(370px,94vw);text-align:center}
 
 .online52{color:#25b38a;font-weight:700}#seen52{display:block;margin-top:4px}
 
+
+#head{background:var(--panel);backdrop-filter:none}
+#head .user{min-width:0;flex:1;padding-right:4px}
+#head .user .grow{min-width:0}
+#head .user b,#head .user small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#head .dial54{color:var(--accent)}
+#head .icon{flex-shrink:0}
+.thread:before{opacity:.035}
+.thread .msg article{box-shadow:none;padding:8px 13px;border-radius:6px 18px 18px}
+.thread .mine article{border-radius:18px 6px 18px 18px;background:var(--out)}
+.thread .tools,.thread .icon{transition:none}
+#call5{max-height:92dvh;overflow:auto}
+#call5 video.self54{width:78px;height:60px;object-fit:cover;transform:scaleX(-1);border-radius:12px;float:right}
+#call5 video.sound54{height:48px}
+.switch54{display:flex;gap:8px;padding:8px 0}
+.switch54 .icon{background:var(--surface)}
+.switch54 .muted54{color:white;background:#b8324c}
+@media(hover:none){
+ .msg .tools:not(:focus-within){position:absolute;width:1px;height:1px;overflow:hidden;opacity:0}
+ .thread .msg article{max-width:84%}
+}
+@media(max-width:480px){
+ #head{padding:0 4px}
+ #head .icon{width:39px;height:42px}
+ #head .user{gap:7px}
+ #head .ava{width:34px}
+ #head .user b{font-size:15px}
+ #head .user small{font-size:11.5px}
+}
+@media(max-width:350px){#head .ava{display:none}}

@@ -529,7 +529,7 @@ function renderHead() {
       : r.kind === 'saved'
         ? 'Видно только вам'
         : kind(r) + ' · ' + r.amount
-  head.innerHTML = `${btn('back', 'ChevronLeft', 'Назад', '', 'back')}<button class="user grow" ${act('info', r.id)}>${badge(r)}<span class="grow"><b>${E(title(r))}</b><small>${isTyping(r) ? typing() : (r.peer&&status52(r.peer))||E(sub)}</small></span></button>${btn('lookup', 'Search', 'Поиск сообщений')}${btn('roomMenu', 'EllipsisVertical', 'Меню чата')}`
+  head.innerHTML = `${btn('back', 'ChevronLeft', 'Назад', '', 'back')}<button class="user grow" ${act('info', r.id)}>${badge(r)}<span class="grow"><b>${E(title(r))}</b><small>${isTyping(r) ? typing() : (r.peer&&status52(r.peer))||E(sub)}</small></span></button>${r.peer&&r.writable?btn('call5','Phone','Аудиозвонок','audio','dial54')+btn('call5','Video','Видеозвонок','video','dial54'):btn('lookup','Search','Поиск сообщений')}${btn('roomMenu', 'EllipsisVertical', 'Меню чата')}`
   pin.innerHTML = r.pin_text
     ? `<button class="pinned" ${act('jump', r.pinned_id)}>${I('Pin', 18)}<span class="grow"><em>Закреплённое сообщение</em><small>${E(preview4(r.pin_text))}</small></span>${I('ChevronDown', 17)}</button>`
     : ''
@@ -1054,6 +1054,11 @@ function bindInput() {
     $('#composer').classList.remove('over')
     if (e.dataTransfer.files[0]) chooseFile(e.dataTransfer.files[0])
   }
+  $('#history').onclick=e=>{
+    if(!matchMedia('(hover:none)').matches||e.target.closest('button,a,audio,video')||getSelection().toString())return
+    const id=e.target.closest('.msg article')?.closest('.msg')?.dataset.mid
+    if(id)actions.msgMenu(id)
+  }
   $('#history').oncontextmenu = (e) => {
     const id = e.target.closest('.msg')?.dataset.mid
     if (id && !getSelection().toString()) {
@@ -1337,8 +1342,7 @@ actions.roomMenu = () => {
     title(r),
     row('info', 'Info', r.peer ? 'Профиль' : 'Информация', r.id) +
       (r.peer && r.writable
-        ? R4('call5', 'Аудиозвонок · тест', 'audio', 'Mic') +
-          R4('call5', 'Показать экран · тест', 'screen', 'Eye')
+        ? R4('call5', 'Показать экран', 'screen', 'Eye')
         : '') +
       (r.title && !['global', 'saved'].includes(r.kind)
         ? (r.kind !== 'channel' ? R4('live5', 'Голосовая комната · до 5', 'voice', 'Mic') : '') +
@@ -1434,7 +1438,7 @@ actions.section51=id=>{
  ()=>row('theme',light?'Moon':'Sun',light?'Тёмная тема':'Светлая тема')+row('pattern','Palette',document.documentElement.classList.contains('plain')?'Вернуть узор чата':'Убрать узор чата')+row('saved','Bookmark','Избранное')+row('queue4','Calendar','Отложенные')+row('stories4','Globe2','Истории')+row('discover5','Megaphone','Рекомендации каналов')+row('archive5','Download','Офлайн-копия'),
  ()=>row('privacy52','Eye','Видимость статуса в сети')+row('sessions4','LockKeyhole','Устройства и сеансы')+row('black','ShieldBan','Чёрный список')+'<p class="hint">Обычные сообщения хранятся на сервере без сквозного шифрования.</p>',
  ()=>`<div id="permissions51">${['Камера','Микрофон','Уведомления'].map((t,i)=>`<div class="choice">${I(['Camera','Mic','Bell'][i],19)}<span class="grow">${t}</span><small>Проверка…</small></div>`).join('')}</div>`+row('quiet52','Music2',localStorage.getItem('quiet52')==='1'?'Включить звук звонка':'Выключить звук звонка')+row('alerts',alerts?'BellOff':'Bell',alerts?'Выключить оповещения вкладки':'Включить оповещения вкладки')+(vapid5?row('push5','Bell','Push личных сообщений'):'')+row('section51','RefreshCw','Обновить статусы','3')+'<p class="hint">Изменить доступ можно в настройках сайта рядом с адресной строкой. Камера и микрофон запрашиваются при записи или звонке. Для показа экрана выбери окно при запуске демонстрации.</p>',
- ()=> (site4.manager?row('panel4','ShieldBan','Администрирование'):'')+(site4.role==='owner'?row('options5','Settings2','Настройки сайта')+row('badge5','Palette','Название и цвет роли'):'')+row('help5','MessageCircle','Поддержка и апелляции')+row('install5','Download','Установить SANEK')+'<p class="hint">SANEK · 5.1</p>'
+ ()=> (site4.manager?row('panel4','ShieldBan','Администрирование'):'')+(site4.role==='owner'?row('options5','Settings2','Настройки сайта')+row('badge5','Palette','Название и цвет роли'):'')+row('help5','MessageCircle','Поддержка и апелляции')+row('install5','Download','Установить SANEK')+'<p class="hint">SANEK · 5.4</p>'
  ]
  popup(sections51()[id][1],row('settings','ArrowLeft','Все настройки')+menu[id](),'prefs51')
  if(+id===3)readPermissions51()
@@ -2937,7 +2941,7 @@ function silence52(c){
 function ring52(c){
  const el=c.ring=document.createElement('dialog')
  el.className='ring52';el.setAttribute('aria-label','Входящий звонок')
- el.innerHTML=`<small>${c.screen?'Демонстрация экрана':'Входящий аудиозвонок'}</small><div class="identity">${avatar(c.sender)}<h2></h2><span></span></div><div class="buttons52"><button ${act('hang5')}>${I('X',20)}Отклонить</button><button ${act('answer5')}>${I('Check',20)}Принять</button></div>`
+ el.innerHTML=`<small>${c.screen?'Демонстрация экрана':c.video?'Входящий видеозвонок':'Входящий аудиозвонок'}</small><div class="identity">${avatar(c.sender)}<h2></h2><span></span></div><div class="buttons52"><button ${act('hang5')}>${I('X',20)}Отклонить</button><button ${act('answer5')}>${I('Check',20)}Принять</button></div>`
  function identify(){
  $('h2',el).textContent=P(c.sender)?name(c.sender):'Пользователь SANEK'
  $('h2 + span',el).textContent=P(c.sender)?nick(c.sender):''
@@ -2975,25 +2979,50 @@ actions.hang5 = () => stop5()
 function dock5(c, incoming) {
   const el = document.createElement('div')
   el.id = 'call5'
-  el.innerHTML = `<b>${E(nick(c.sender))} · ${c.screen ? 'Экран' : 'Аудио'}</b><small>${incoming ? 'Входящий вызов' : 'Соединение…'}</small><video autoplay playsinline controls hidden></video>${incoming ? R4('answer5', 'Принять', '', 'Check') : ''}${R4('hang5', 'Завершить', '', 'X')}`
+  el.innerHTML = `<b>${E(nick(c.sender))} · ${c.screen ? 'Экран' : c.video?'Видео':'Аудио'}</b><small>${incoming ? 'Входящий вызов' : 'Соединение…'}</small><video autoplay playsinline controls hidden></video>${incoming ? R4('answer5', 'Принять', '', 'Check') : ''}${R4('hang5', 'Завершить', '', 'X')}`
   document.body.append(el)
   if(incoming){el.hidden=true;ring52(c)}
   c.timer = setTimeout(() => {
-    if (call5 === c) stop5()
+    if (call5 === c){const msg=c.ring?'Пропущенный звонок':c.delivered?'Нет ответа':'Подключение не подтверждено';stop5();info(msg)}
   }, 60000)
 }
+function callError53(err,stage,screen){
+ const s=message(err)
+ if(stage==='media'){
+ if(screen)return 'Не удалось показать экран. Проверьте поддержку демонстрации в браузере и разрешите доступ к окну.'
+ if(['NotAllowedError','SecurityError'].includes(err.name))return 'Нет доступа к микрофону. Разрешите его для сайта и для браузера в настройках телефона.'
+ if(['NotFoundError','DevicesNotFoundError'].includes(err.name))return 'Микрофон не найден. Проверьте подключение устройства.'
+ if(['NotReadableError','AbortError'].includes(err.name))return 'Микрофон занят или недоступен. Закройте другие звонки и повторите.'
+ return 'Не удалось включить микрофон. Откройте сайт напрямую в Chrome или Safari.'
+ }
+ if(stage==='signal'){
+ if(err.code==='42501')return 'Сервер не разрешил вызов. Проверьте права функции rtc5 в Supabase.'
+ return 'Вызов не доставлен. '+(s.startsWith('Не удалось выполнить')?'Ошибка сервера '+(err.code||'rtc5'):s)
+ }
+ return 'Не удалось установить WebRTC-соединение. Проверьте сеть и обновите браузер.'
+}
 async function connect5(c, answer) {
-  try {
+ let stage='media'
+ try {
+ if(!window.RTCPeerConnection){stage='webrtc';throw Error('WebRTC')}
+
     const stream = await (c.screen && !answer
       ? navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
       : c.screen
         ? Promise.resolve(new MediaStream())
-        : navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: true, echoCancellation: true } }))
+        : navigator.mediaDevices.getUserMedia({video:c.video?{facingMode:'user',width:{ideal:640},height:{ideal:480}}:false,audio:{noiseSuppression:true,echoCancellation:true}}))
     if (c !== call5) {
       stream.getTracks().forEach((t) => t.stop())
       return
     }
+    stage='webrtc'
     c.stream = stream
+    if(c.video){
+      const preview=document.createElement('video')
+      preview.className='self54';preview.autoplay=true;preview.muted=true;preview.playsInline=true;preview.srcObject=stream
+      $('#call5').append(preview)
+    }
+    if(!c.screen)$('#call5').insertAdjacentHTML('beforeend','<div class="switch54">'+btn('track54','Mic','Выключить микрофон','audio')+(c.video?btn('track54','Video','Выключить камеру','video'):'')+'</div>')
     const pc = (c.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }))
     for (const t of stream.getTracks()) {
       pc.addTrack(t, stream)
@@ -3003,8 +3032,9 @@ async function connect5(c, answer) {
     }
     pc.ontrack = (e) => {
       if (c !== call5) return
-      const v = $('#call5 video')
+      const v = $('#call5 video:not(.self54)')
       v.hidden = false
+      if(!c.video&&!c.screen)v.className='sound54'
       v.srcObject = e.streams[0]
       v.play().catch(() => info('Нажмите воспроизведение'))
     }
@@ -3014,7 +3044,7 @@ async function connect5(c, answer) {
         clearTimeout(c.timer)
         $('#call5 small').textContent = 'Подключено'
       }
-      if (['failed', 'closed'].includes(pc.connectionState)) stop5()
+      if (['failed', 'closed'].includes(pc.connectionState)){stop5();info('Соединение прервано. Проверьте сеть. Для некоторых сетей нужен TURN-сервер.')}
     }
     if (answer) await pc.setRemoteDescription(c.offer)
     await pc.setLocalDescription(answer ? await pc.createAnswer() : await pc.createOffer())
@@ -3025,15 +3055,25 @@ async function connect5(c, answer) {
       }
       setTimeout(ok, 6000)
     })
-    if (call5 === c) await signal5(c, { desc: pc.localDescription, screen: c.screen })
+    stage='signal'
+    if (call5 === c){await signal5(c, { desc: pc.localDescription, screen: c.screen,video:c.video })
+    if(!answer&&call5===c&&!c.delivered&&!c.answered)$('#call5 small').textContent='Ожидаем доставки…'}
   } catch (err) {
-    if (c === call5) stop5()
-    throw err
+    if(c===call5){stop5(answer||stage==='signal');info(c.video&&stage==='media'?'Не удалось включить видео. Проверьте доступ к камере и микрофону или выберите аудиозвонок.':callError53(err,stage,c.screen))}
   }
+}
+actions.track54=(kind,el)=>{
+ const track=call5?.stream?.getTracks().find(t=>t.kind===kind)
+ if(!track)return
+ track.enabled=!track.enabled
+ el.classList.toggle('muted54',!track.enabled)
+ el.title=(track.enabled?'Выключить ':'Включить ')+(kind==='audio'?'микрофон':'камеру')
+ el.setAttribute('aria-label',el.title)
+ el.setAttribute('aria-pressed',String(!track.enabled))
 }
 actions.call5 = async (mode) => {
   if (call5 || live5) return info('Завершите текущий вызов')
-  const c = (call5 = { key: uid(), sender: room().peer, room: current, screen: mode === 'screen' })
+  const c = (call5 = { key: uid(), sender: room().peer, room: current, screen: mode === 'screen',video:mode==='video' })
   modal.close()
   dock5(c, false)
   await connect5(c, false)
@@ -3055,15 +3095,18 @@ async function poll5() {
  try{d=JSON.parse(x.data)}catch{continue}
  if(!d?.key)continue
  if (!live5 && !call5 && d.desc?.type === 'offer') {
-        const c = (call5 = { sender: x.sender, room: x.room, key: d.key, screen: !!d.screen, offer: d.desc })
-        dock5(c, true)
+        const c = (call5 = { sender: x.sender, room: x.room, key: d.key, screen: !!d.screen, video:!d.screen&&d.video===true, offer: d.desc })
+        dock5(c,true)
+        signal5(c,{ringing:true}).catch(()=>{})
       } else if (call5?.sender === x.sender && call5.key === d.key) {
-        if (d.end){const missed=!!call5.ring;stop5(false);if(missed)info('Пропущенный звонок · '+nick(x.sender))}
+        if(d.ringing&&!call5.answered&&!call5.offer){call5.delivered=true;$('#call5 small').textContent='У собеседника идёт звонок'}
+        else if (d.end){const missed=!!call5.ring;stop5(false);if(missed)info('Пропущенный звонок · '+nick(x.sender))}
         else if (d.desc?.type === 'answer' && call5.pc?.signalingState === 'have-local-offer')
-          await call5.pc.setRemoteDescription(d.desc)
+          {call5.answered=true;$('#call5 small').textContent='Соединение…';await call5.pc.setRemoteDescription(d.desc)}
       }
     }
-  } catch {
+  } catch(err) {
+    if(call5)info(callError53(err,'signal',false))
   } finally {
     polling5 = false
   }

@@ -1,4 +1,3 @@
--- SANEK 5. Run this file only, on top of schema.sql + upgrade.sql.
 begin;
 alter table public.messages add column if not exists official5 boolean default false;
 alter table public.messages add column if not exists vanish timestamptz;
@@ -834,6 +833,3 @@ revoke all on function public.active52(uuid,boolean,boolean) from public,anon;
 grant execute on function public.active52(uuid,boolean,boolean) to authenticated;
 notify pgrst,'reload schema';
 commit;
-
-
-
