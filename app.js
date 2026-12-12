@@ -58,6 +58,7 @@ function auth(profile=false){
 }
 async function logout(){if(lan)await local("logout");else await data(db.auth.signOut());location.reload()}
 const name=id=>profiles[id]?.display_name||'Пользователь'
+const author=id=>profiles[id]?.nick?'@'+profiles[id].nick:name(id)
 const title=r=>r.title||name(r.members.find(x=>x!==me))
 const icon=s=>'<i>'+esc(Array.from(s)[0]?.toUpperCase()||'?')+'</i>'
 const social=!!db&&!lan
@@ -264,7 +265,7 @@ async function refresh(bottom=false){
  if(v!==version)return
  $('#log').cache=keyForLog;$('#log').messages=rows
  const log=$('#log'),stay=log.scrollHeight-log.scrollTop-log.clientHeight<75
- const html=(db&&rows.length===limit&&limit<1000?'<button id="older">Ранее</button>':'')+rows.map(m=>'<article class="'+(m.sender===me?'mine':'')+'">'+(m.sender!==me?'<b data-profile="'+m.sender+'">'+esc(name(m.sender))+'</b>':'')+(m.photo?'<img class="shot" alt="Фото" src="'+m.photo+'">':'')+esc(m.photo&&m.body==='📷'?'':m.body)+'<time>'+new Date(m.sent).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+(social||m.sender===me?' <button title="Удалить" data-delete="'+m.id+'">×</button>':'')+'</time></article>').join('')
+ const html=(db&&rows.length===limit&&limit<1000?'<button id="older">Ранее</button>':'')+rows.map(m=>'<article class="'+(m.sender===me?'mine':'')+'">'+(m.sender!==me?'<b data-profile="'+m.sender+'">'+esc(author(m.sender))+'</b>':'')+(m.photo?'<img class="shot" alt="Фото" src="'+m.photo+'">':'')+esc(m.photo&&m.body==='📷'?'':m.body)+'<time>'+new Date(m.sent).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+(social||m.sender===me?' <button title="Удалить" data-delete="'+m.id+'">×</button>':'')+'</time></article>').join('')
  if(log.innerHTML!==html)log.innerHTML=html||'<div class="empty">Напишите первое сообщение</div>'
  if(bottom||stay)log.scrollTop=log.scrollHeight
 }
