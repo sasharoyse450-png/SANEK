@@ -1597,3 +1597,100 @@ dialog > header {
   min-height: 110px;
   resize: vertical;
 }
+
+dialog.admin41 {
+  width: min(760px, 96vw);
+  max-width: 96vw;
+}
+.admin41 .adline,
+.admin41 article,
+.admin41 footer,
+.admin41 small,
+.adtabs {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.admin41 .adline {
+  justify-content: space-between;
+  margin: 6px 0 12px;
+}
+.admin41 small {
+  font-size: 13px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.admin41 small svg {
+  color: var(--accent);
+}
+.admin41 .adbtn {
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 11px;
+  padding: 10px 13px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.admin41 .adbtn:hover {
+  background: var(--select);
+}
+.admin41 .chosen {
+  background: var(--primary);
+  color: white;
+}
+.adtabs,
+.admin41 footer {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.adstats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.adstats div {
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  border-radius: 16px;
+}
+.adstats strong {
+  display: block;
+  font-size: 25px;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.admin41 article {
+  border-top: 1px solid var(--stroke);
+  padding: 14px 0;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.admin41 article div {
+  flex: 1;
+  min-width: 110px;
+}
+.admin41 article p,
+.admin41 footer {
+  margin: 4px 0;
+}
+.admin41 article b {
+  font-size: 15px;
+}
+@media (max-width: 540px) {
+  .adstats,
+  .adtabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .adstats div {
+    padding: 11px;
+  }
+  .admin41 .adbtn {
+    padding: 10px 8px;
+  }
+  .admin41 footer {
+    width: 100%;
+  }
+}

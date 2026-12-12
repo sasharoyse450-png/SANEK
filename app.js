@@ -1389,6 +1389,7 @@ actions.settings = () => {
     'Настройки',
     person(me) +
       (site4.manager ? R4('panel4', 'Администрирование', '', 'ShieldBan') : '') +
+      R4('uid41', 'Скопировать мой UID', '', 'Copy') +
       R4('sessions4', 'Устройства', '', 'LockKeyhole') +
       R4('queue4', 'Отложенные', '', 'Calendar') +
       R4('stories4', 'Истории', '', 'Globe2') +
@@ -1949,7 +1950,104 @@ actions.report4 = async (key) => {
   modal.close()
   info('Жалоба отправлена модераторам')
 }
+
+let adminTab = 'home',
+  adminQuery = '',
+  adminRequest = 0
+const roleNames = { owner: 'Владелец', admin: 'Администратор', mod: 'Модератор', user: 'Пользователь' }
+actions.uid41 = async () => {
+  try {
+    await navigator.clipboard.writeText(me)
+    info('UID скопирован')
+  } catch {
+    popup('Мой UID', code4(me))
+  }
+}
+actions.admin41 = async (tab) => {
+  const request = ++adminRequest
+  const [s, d, verified] = await Promise.all([ctl4('status'), ctl4('dashboard'), ctl4('verified')])
+  if (request !== adminRequest || !s.manager) return
+  site4 = s
+  verified4 = verified
+  adminTab = tab || 'home'
+  const flags = d.flags || [],
+    rules = d.rules || []
+  const tabs = {
+    home: 'Обзор',
+    users: 'Люди',
+    flags: 'Жалобы · ' + flags.length + (flags.length === 50 ? '+' : ''),
+    rules: 'Ограничения · ' + rules.length,
+  }
+  const button = (op, label, id = '', cls = '') =>
+    `<button class="adbtn ${cls}" ${act(op, id)}>${E(label)}</button>`
+  const manage = (x) => (x && x !== me ? button('manage4', 'Управлять', ':' + x) : '')
+  const report = (x) =>
+    `<article><div><small>№ ${E(x.id)} · ${E([x.nick ? '@' + x.nick : '', x.title || x.dest].filter(Boolean).join(' · ') || 'Жалоба')}</small><p>${E(x.detail)}</p></div><footer>${manage(x.target)}${button('close4', 'Закрыть жалобу', x.id)}</footer></article>`
+  const card = (label, value, ico) =>
+    `<div><small>${I(ico, 16)}${label}</small><strong>${Number(value).toLocaleString('ru')}</strong></div>`
+  let body = ''
+  if (adminTab === 'home') {
+    body = `<section class="adstats">${card('Пользователи', d.users, 'Users')}${card('Онлайн ≈', d.online, 'Globe2')}${card('Новые за сутки', d.fresh, 'UserPlus')}${card('Сообщения', d.posts, 'MessageCircle')}${card('За сутки', d.today, 'Send')}${card('Чаты', d.rooms, 'MessagesSquare')}</section>
+ <div class="adline"><b>Последние жалобы</b>${button('admin41', 'Все жалобы', 'flags')}</div>${flags.slice(0, 3).map(report).join('') || empty('Открытых жалоб нет')}`
+  } else if (adminTab === 'flags') body = flags.map(report).join('') || empty('Все жалобы обработаны')
+  else if (adminTab === 'rules')
+    body =
+      rules
+        .map(
+          (x) =>
+            `<article><div><b>@${E(x.nick)}</b> · ${x.kind === 'ban' ? 'Блокировка' : 'Запрет писать'}<p>${E(x.reason)}</p></div>${manage(x.id)}</article>`,
+        )
+        .join('') || empty('Активных ограничений нет')
+  else
+    body = `<input type="search" id="adquery" placeholder="Имя или @ник" aria-label="Поиск пользователей" maxlength="60" value="${E(adminQuery)}"><div id="adpeople"></div>`
+  popup(
+    'Администрирование',
+    `<div class="adline"><small>${roleNames[s.role]} · ${E(nick(me))}</small>${btn('admin41', 'RefreshCw', 'Обновить', adminTab)}</div><div class="adtabs">${Object.entries(
+      tabs,
+    )
+      .map(([k, t]) => button('admin41', t, k, k === adminTab ? 'chosen' : ''))
+      .join('')}</div>${body}`,
+    'admin41',
+  )
+  if (adminTab !== 'users') return
+  const field = $('#adquery'),
+    results = $('#adpeople')
+  let timer,
+    revision = 0
+  async function search() {
+    const n = ++revision
+    adminQuery = field.value
+    results.innerHTML = empty('Поиск…')
+    try {
+      const list = await rpc('directory_v3', { term: adminQuery.trim().replace(/^@/, '') })
+      if (n !== revision || !field.isConnected) return
+      results.innerHTML =
+        list
+          .map((p) => {
+            profiles.set(p.id, p)
+            const rule = rules.find((x) => x.id === p.id)
+            return `<article>${avatar(p.id)}<div><b>${E(p.display_name)}${mark4(p.id)}</b><small>@${E(p.nick)}${p.id === me ? ' · Вы' : rule?.kind === 'ban' ? ' · Бан' : rule ? ' · Мут' : ''}</small></div>${manage(p.id)}</article>`
+          })
+          .join('') || empty('Пользователь не найден')
+      if (list.length === 60) results.innerHTML += empty('Показаны первые 60. Уточните запрос.')
+    } catch (err) {
+      if (n === revision) results.innerHTML = empty('Не удалось загрузить список. Повторите поиск.')
+    }
+  }
+  field.oninput = () => {
+    revision++
+    clearTimeout(timer)
+    timer = setTimeout(search, 260)
+  }
+  field.focus()
+  await search()
+}
+
 actions.panel4 = async (id) => {
+  if (!id) {
+    adminQuery = ''
+    return actions.admin41('home')
+  }
   const dest = id || null,
     s = await ctl4('status', { dest }),
     r = rooms.find((x) => x.id === dest)
@@ -1992,7 +2090,7 @@ actions.panel4 = async (id) => {
 }
 actions.close4 = async (mid) => {
   await ctl4('close', { mid: Number(mid) })
-  await actions.panel4('')
+  await actions.admin41('flags')
 }
 actions.decide4 = async (key) => {
   const [dest, target, val] = key.split(':')
@@ -2013,7 +2111,7 @@ actions.manage4 = async (key) => {
   const list = {
     mute: 'Запретить писать',
     ban: 'Заблокировать',
-    clear: 'Снять ограничения или права в группе',
+    clear: dest ? 'Снять ограничения или права в группе' : 'Снять ограничения',
   }
   if (s.owner) list.admin = 'Назначить администратором группы'
   if (!dest && ['owner', 'admin'].includes(s.role))
@@ -2026,9 +2124,10 @@ actions.manage4 = async (key) => {
     })
   popup(
     nick(target) + ' · ' + (dest ? 'чат' : 'весь сайт'),
-    Object.entries(list)
-      .map(([op, label]) => R4('rule4', label, [id, target, op].join(':'), 'ShieldBan'))
-      .join(''),
+    (dest ? '' : R4('admin41', 'Назад к панели', adminTab, 'ArrowLeft')) +
+      Object.entries(list)
+        .map(([op, label]) => R4('rule4', label, [id, target, op].join(':'), 'ShieldBan'))
+        .join(''),
   )
 }
 actions.rule4 = async (key) => {
@@ -2049,7 +2148,8 @@ actions.rule4 = async (key) => {
     await ctl4('role', { target, val: op })
   } else await ctl4(op, { dest, target, val, extra })
   verified4 = await ctl4('verified')
-  await actions.panel4(id)
+  if (id) await actions.panel4(id)
+  else await actions.admin41(adminTab)
   info('Сохранено')
 }
 actions.handle4 = async (dest) => {
