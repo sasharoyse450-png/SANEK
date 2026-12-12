@@ -158,7 +158,10 @@ function popup(label, content, cls = '') {
   modal.scrollTop = 0
 }
 actions.close = () => modal.close()
-modal.addEventListener('close', () => document.body.append(toast))
+modal.addEventListener('close', () => {
+  if (!modal.open) modal.replaceChildren()
+  document.body.append(toast)
+})
 modal.addEventListener('click', (e) => {
   if (e.target === modal) {
     const r = modal.getBoundingClientRect()
@@ -303,10 +306,19 @@ async function start() {
   const own = await rpc('person_card', { target: me })
   if (!own) return auth('profile')
   profiles.set(me, own)
+  await init4()
   book = await rpc('notebook')
   shell()
   await refresh(true)
   await followLink()
+  const token = sessionStorage.getItem('invite4')
+  if (token) {
+    sessionStorage.removeItem('invite4')
+    const u = new URL(location.href)
+    u.searchParams.delete('invite')
+    history.replaceState(null, '', u.href)
+    actions.invite4(token)
+  }
   if (!demo) {
     db.channel('sanek-v3')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => schedule())
@@ -355,7 +367,7 @@ async function hydrate(batch) {
 }
 function shell() {
   app.innerHTML = `<aside>
- <header>${logo}<span class="grow"></span>${btn('create', 'SquarePen', 'Новый чат', '', 'accent')}</header>
+ <header>${logo}<span class="grow"></span>${btn('stories4', 'Globe2', 'Истории')}${btn('folders4', 'Bookmark', 'Папки')}${btn('create', 'SquarePen', 'Новый чат', '', 'accent')}</header>
  <label class="find">${I('Search', 19)}<input id="filter" type="search" autocomplete="off" placeholder="Поиск чатов" aria-label="Поиск чатов"></label>
  <div id="tabs"></div><nav></nav>
  <footer></footer></aside>
@@ -432,11 +444,23 @@ function renderList() {
   const unread = rooms.reduce((sum, r) => sum + (!r.muted ? r.unread : 0), 0)
   document.title = (unread ? '(' + unread + ') ' : '') + 'SANEK · Сообщения'
   $('#tabs').innerHTML = Object.entries(tabs)
-    .map(([id, t]) => `<button class="${tab === id ? 'active' : ''}" ${act('tab', id)}>${t}</button>`)
+    .map(
+      ([id, t]) =>
+        `<button class="${tab === id ? 'active' : ''}" ${act('tab', id)}>${folder4 && id === 'all' ? E(folder4) + ' ×' : t}</button>`,
+    )
     .join('')
+  const folderRooms4 = folder4
+    ? new Set(
+        local4('folders')
+          .filter((x) => x[1] === folder4)
+          .map((x) => x[0]),
+      )
+    : null
   const result = rooms.filter(
     (r) =>
-      matchesTab(r) && [title(r), r.peer ? nick(r.peer) : ''].some((x) => x.toLowerCase().includes(filter)),
+      (!folderRooms4 || folderRooms4.has(r.id)) &&
+      matchesTab(r) &&
+      [title(r), r.peer ? nick(r.peer) : ''].some((x) => x.toLowerCase().includes(filter)),
   )
   const html =
     result
@@ -449,7 +473,7 @@ function renderList() {
           : draft && current !== r.id
             ? '<em>Черновик: </em>' + E(draft)
             : r.snippet
-              ? E(prefix + r.snippet)
+              ? E(prefix + preview4(r.snippet))
               : E(kind(r))
         return `<button class="conversation ${current === r.id ? 'active' : ''}" ${act('select', r.id)}>
  ${badge(r)}<span class="grow"><span class="line"><b class="grow">${E(title(r))}</b>${r.muted ? I('BellOff', 14) : ''}<time>${r.sent ? shortDate(r.sent) : ''}</time></span>
@@ -465,6 +489,7 @@ function renderList() {
   }
 }
 actions.tab = (id) => {
+  folder4 = ''
   tab = id
   renderList()
 }
@@ -491,15 +516,13 @@ function renderHead() {
         : kind(r) + ' · ' + r.amount
   head.innerHTML = `${btn('back', 'ChevronLeft', 'Назад', '', 'back')}<button class="user grow" ${act('info', r.id)}>${badge(r)}<span class="grow"><b>${E(title(r))}</b><small>${isTyping(r) ? typing() : E(sub)}</small></span></button>${btn('lookup', 'Search', 'Поиск сообщений')}${btn('roomMenu', 'EllipsisVertical', 'Меню чата')}`
   pin.innerHTML = r.pin_text
-    ? `<button class="pinned" ${act('jump', r.pinned_id)}>${I('Pin', 18)}<span class="grow"><em>Закреплённое сообщение</em><small>${E(r.pin_text)}</small></span>${I('ChevronDown', 17)}</button>`
+    ? `<button class="pinned" ${act('jump', r.pinned_id)}>${I('Pin', 18)}<span class="grow"><em>Закреплённое сообщение</em><small>${E(preview4(r.pin_text))}</small></span>${I('ChevronDown', 17)}</button>`
     : ''
   $('#writing').hidden = !r.writable
   if (r.writable) sizeInput()
   $('#locked').hidden = r.writable
   $('#locked').textContent =
-    r.kind === 'channel'
-      ? 'Только автор канала может публиковать сообщения'
-      : 'Личная переписка заблокирована'
+    r.kind === 'channel' ? 'Только автор канала может публиковать сообщения' : 'Отправка сообщений ограничена'
 }
 function schedule() {
   clearTimeout(syncTimer)
@@ -507,6 +530,26 @@ function schedule() {
 }
 let inFlight = false,
   queued = false
+let nextHandlesCheck = 0
+async function syncHandles(list) {
+  if (Date.now() < nextHandlesCheck) return
+  nextHandlesCheck = Date.now() + (demo ? 2000 : 15000)
+  const ids = [...new Set([me, ...list.map((r) => r.peer), ...messages.map((m) => m.sender)].filter(Boolean))]
+  const seen = new Map(ids.map((id) => [id, P(id)?.nick]))
+  let changed = false
+  while (ids.length) {
+    const handles = await rpc('current_handles', { ids: ids.splice(0, 200) })
+    for (const [id, value] of Object.entries(handles)) {
+      const entry = P(id)
+      if (entry && entry.nick === seen.get(id) && entry.nick !== value) {
+        entry.nick = value
+        if (id === me) account()
+        changed = true
+      }
+    }
+  }
+  if (changed && current) paint()
+}
 async function refresh(force = false) {
   if (inFlight && !force) {
     queued = true
@@ -520,6 +563,11 @@ async function refresh(force = false) {
     if (forcedChat && !list.some((r) => r.id === forcedChat.id)) list.splice(1, 0, forcedChat)
     else if (forcedChat) forcedChat = null
     await people(list.flatMap((r) => [r.sender, r.peer]))
+    if (run !== seq) return
+    if (!first)
+      await syncHandles(list).catch(() => {
+        nextHandlesCheck = Date.now() + 15000
+      })
     if (run !== seq) return
     const prev = current
     if (first) {
@@ -670,6 +718,15 @@ function webAddress(text) {
 actions.openLink = (value) => {
   const u = webAddress(value)
   if (!u) return info('Не удалось проверить адрес')
+  if (u.origin === location.origin && u.pathname === location.pathname) {
+    if (u.searchParams.has('invite')) return actions.invite4(u.searchParams.get('invite'))
+    if (u.searchParams.has('chat')) {
+      const id = u.searchParams.get('chat')
+      if (rooms.some((x) => x.id === id)) return select(id)
+      sessionStorage.setItem('sanek-invite', id)
+      return followLink()
+    }
+  }
   const weak = u.protocol !== 'https:'
   popup(
     'Переход по ссылке',
@@ -699,9 +756,11 @@ function safeFileName(raw) {
 }
 function rich(text) {
   return String(text)
-    .split(/(https?:\/\/[^\s<>"'«»]+|@[a-z0-9_]{3,24})/gi)
+    .split(/(\|\|[^\n]+?\|\||https?:\/\/[^\s<>"'«»]+|@[a-z0-9_]{3,24})/gi)
     .map((s, i) => {
-      if (i % 2 === 0) return E(s)
+      if (i % 2 === 0) return fmt4(s)
+      if (s.startsWith('||'))
+        return '<button class="fog4" ' + act('reveal4') + '>' + E(s.slice(2, -2)) + '</button>'
       if (s.startsWith('@')) return `<button class="mention" ${act('mention', s.slice(1))}>${E(s)}</button>`
       const address = webAddress(s)
       if (!address) return E(s)
@@ -712,6 +771,10 @@ function rich(text) {
 const fileSize = (n) => (n > 1048575 ? (n / 1048576).toFixed(1) + ' МБ' : Math.ceil(n / 1024) + ' КБ')
 function attachment(m) {
   if (!m.filename) return ''
+  if (m.format?.startsWith('video/'))
+    return blobs.has(m.id)
+      ? '<video class="circle4" playsinline controls src="' + blobs.get(m.id) + '"></video>'
+      : R4('getFile', 'Видеокружок · ' + fileSize(m.bytes), m.id, 'Download')
   if (m.format !== 'file' && blobs.has(m.id))
     return `<audio controls preload="metadata" src="${blobs.get(m.id)}"></audio>`
   return `<button class="file" ${act('getFile', m.id)}>${I(m.format === 'file' ? 'FileText' : 'AudioLines', 27)}<span class="grow"><b>${m.format === 'file' ? E(safeFileName(m.filename)) : 'Голосовое сообщение'}</b><small>${fileSize(m.bytes)}</small></span>${I('Download', 18)}</button>`
@@ -729,18 +792,21 @@ function bubble(m, prev, r) {
   const checks = mine && r.peer ? I(r.receipt >= m.id ? 'CheckCheck' : 'Check', 16) : ''
   const author =
     show && !grouped
-      ? `<button class="by hue${color(name(m.sender))}" ${act('profile', m.sender)}>${E(name(m.sender))} <small>${E(nick(m.sender))}</small></button>`
+      ? `<button class="by hue${color(name(m.sender))}" ${act('profile', m.sender)}>${E(name(m.sender))} <small>${E(nick(m.sender))}${mark4(m.sender)}</small></button>`
       : ''
   const quote = m.parent
-    ? `<button class="quote" ${act('jump', m.parent)} ${m.quote ? '' : 'disabled'}><b>${m.quote ? E(name(m.quote_author)) : 'Сообщение недоступно'}</b><small>${E(m.quote)}</small></button>`
+    ? `<button class="quote" ${act('jump', m.parent)} ${m.quote ? '' : 'disabled'}><b>${m.quote ? E(name(m.quote_author)) : 'Сообщение недоступно'}</b><small>${E(preview4(m.quote))}</small></button>`
     : ''
   const img = safePhoto(m.photo)
-    ? `<button class="shot" ${act('photo', m.id)}><img alt="Фото" src="${m.photo}"></button>`
+    ? `<button class="shot ${m.body.startsWith('||📷||') ? 'fog4' : m.body === '🎨' ? 'sticker4' : ''}" ${act('photo', m.id)}><img alt="Фото" src="${m.photo}"></button>`
     : ''
   const text =
     (img && m.body === '📷') || (m.filename && (m.body === m.filename || m.body === 'Голосовое сообщение'))
       ? ''
-      : rich(m.body)
+      : (m.vanish ? '⏳ ' : '') +
+        (/^S4[.][a-zA-Z0-9+/]{16}[.][a-zA-Z0-9+/]+=*$/.test(m.body) && r.peer
+          ? R4('secret4', 'Прочитать с ключом', m.id, 'LockKeyhole')
+          : rich(m.body.replace(/^\|\|📷\|\| /, '')))
   const reacts = (m.reactions || [])
     .map(
       (x) =>
@@ -761,7 +827,7 @@ function paint(follow = false) {
     (el) => el.getBoundingClientRect().bottom >= scroll.getBoundingClientRect().top,
   )
   const offset = anchor?.getBoundingClientRect().top
-  const playing = $$('audio', log).map((a) => [a.src, a.currentTime, !a.paused])
+  const playing = $$('audio,video', log).map((a) => [a.src, a.currentTime, !a.paused])
   let html = more ? `<button class="pager" ${act('older')}>Показать предыдущие</button>` : ''
   let hasSep = false
   messages.forEach((m, i) => {
@@ -778,7 +844,7 @@ function paint(follow = false) {
     html ||
     `<div class="blank">${badge(r)}<b>${E(title(r))}</b><span>${r.kind === 'saved' ? 'Отправляйте сюда заметки и важные сообщения' : r.writable ? 'Напишите первое сообщение' : 'Публикаций пока нет'}</span></div>`
   for (const el of $$('[data-percent]', log)) el.style.setProperty('--pct', Number(el.dataset.percent) + '%')
-  for (const a of $$('audio', log)) {
+  for (const a of $$('audio,video', log)) {
     const prev = playing.find((p) => p[0] === a.src)
     if (prev) {
       a.currentTime = prev[1]
@@ -923,7 +989,7 @@ function bindInput() {
         requestId ??= uid()
         await rpc('send_post', {
           dest,
-          txt: txt || upload.label,
+          txt: (upload?.hidden ? '||📷|| ' : '') + (txt || upload.label),
           request_id: requestId,
           reply: reply?.id ?? null,
           image_data: upload?.image ?? null,
@@ -977,7 +1043,8 @@ function bindInput() {
   }
   $('#history').ondblclick = (e) => {
     const id = e.target.closest('.msg')?.dataset.mid
-    if (id && !e.target.closest('button,a,audio') && !getSelection().toString()) actions.react(id + ':❤️')
+    if (id && !e.target.closest('button,a,audio,video') && !getSelection().toString())
+      actions.react(id + ':❤️')
   }
 }
 
@@ -1017,7 +1084,11 @@ async function chooseFile(file, voice) {
       f.onerror = () => no(f.error)
       f.readAsDataURL(file)
     })
-    const label = voice ? 'Голосовое сообщение' : safeFileName(file.name)
+    const label = voice?.startsWith?.('video/')
+      ? 'Видеокружок'
+      : voice
+        ? 'Голосовое сообщение'
+        : safeFileName(file.name)
     result = {
       label,
       file: { name: voice ? 'voice.' + voice.split('/')[1] : label, type: voice || 'file', data },
@@ -1028,23 +1099,30 @@ async function chooseFile(file, voice) {
   requestId = null
   buffer()
 }
-async function record() {
+async function record(video = false) {
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
     return info('Для записи нужен браузер с микрофоном и HTTPS')
   const token = ++voiceSeq,
     dest = current
   let stream
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: video ? { width: 320, height: 320, facingMode: 'user' } : false,
+    })
     if (token !== voiceSeq || dest !== current) {
       stream.getTracks().forEach((t) => t.stop())
       return
     }
-    const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((x) =>
-      MediaRecorder.isTypeSupported(x),
-    )
+    const mimeType = (
+      video ? ['video/webm', 'video/mp4'] : ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']
+    ).find((x) => MediaRecorder.isTypeSupported(x))
     if (!mimeType) throw Error('Нет подходящего формата записи')
-    const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 48000 })
+    const recorder = new MediaRecorder(stream, {
+      mimeType,
+      audioBitsPerSecond: 48000,
+      videoBitsPerSecond: 400000,
+    })
     const chunks = [],
       started = Date.now()
     const rec = { recorder, stream, keep: true }
@@ -1068,8 +1146,12 @@ async function record() {
       const seconds = Math.floor((Date.now() - started) / 1000)
       if ($('#fileName'))
         $('#fileName').textContent =
-          'Запись · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' / 2:00'
-      if (seconds >= 120) stopRecording(true)
+          'Запись · ' +
+          Math.floor(seconds / 60) +
+          ':' +
+          String(seconds % 60).padStart(2, '0') +
+          (video ? ' / 0:20' : ' / 2:00')
+      if (seconds >= (video ? 20 : 120)) stopRecording(true)
     }, 500)
   } catch (err) {
     stream?.getTracks().forEach((t) => t.stop())
@@ -1093,7 +1175,7 @@ actions.getFile = async (id) => {
     m = findMsg(id),
     bytes = await rpc('get_file', { mid: Number(id) })
   if (!bytes || dest !== current) return info('Файл недоступен')
-  const audio = ['audio/webm', 'audio/ogg', 'audio/mp4'].includes(m.format)
+  const audio = ['video/webm', 'video/mp4', 'audio/webm', 'audio/ogg', 'audio/mp4'].includes(m.format)
   const blob = new Blob([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], {
     type: audio ? m.format : 'application/octet-stream',
   })
@@ -1101,7 +1183,7 @@ actions.getFile = async (id) => {
   if (audio) {
     blobs.set(m.id, ref)
     paint()
-    const el = $('[data-mid="' + m.id + '"] audio')
+    const el = $('[data-mid="' + m.id + '"] :is(audio,video)')
     await el?.play().catch(() => info('Этот браузер не воспроизводит формат записи'))
   } else {
     const a = document.createElement('a')
@@ -1141,6 +1223,9 @@ actions.msgMenu = (id) => {
     'Сообщение',
     `<div class="palette">${icons.map((x) => `<button ${act('react', id + ':' + x)}>${x}</button>`).join('')}</div>
  ${r.writable ? row('reply', 'Reply', 'Ответить', id) : ''}
+ ${r.kind === 'channel' ? R4('comments4', 'Комментарии', id) : ''}
+ ${m.format?.startsWith('audio/') ? R4('speech4', 'Расшифровать · эксперимент', id, 'AudioLines') : ''}
+ ${m.sender !== me ? R4('report4', 'Пожаловаться', '#' + id, 'ShieldBan') : ''}
  ${row('forward', 'Forward', 'Переслать', id)}
  ${r.kind === 'saved' ? '' : row('keep', 'Bookmark', 'Сохранить в избранное', id)}
  ${row('copy', 'Copy', 'Копировать текст', id)}
@@ -1231,6 +1316,8 @@ actions.roomMenu = () => {
   popup(
     title(r),
     row('info', 'Info', r.peer ? 'Профиль' : 'Информация', r.id) +
+      R4('folder4', 'В папку', '', 'Bookmark') +
+      (r.title && r.kind !== 'saved' ? R4('panel4', 'Управление и @ник', r.id) : '') +
       row('lookup', 'Search', 'Поиск сообщений') +
       row('lookup', 'Paperclip', 'Медиа и файлы', 'media') +
       (r.kind === 'global'
@@ -1301,6 +1388,10 @@ actions.settings = () => {
   popup(
     'Настройки',
     person(me) +
+      (site4.manager ? R4('panel4', 'Администрирование', '', 'ShieldBan') : '') +
+      R4('sessions4', 'Устройства', '', 'LockKeyhole') +
+      R4('queue4', 'Отложенные', '', 'Calendar') +
+      R4('stories4', 'Истории', '', 'Globe2') +
       row('editProfile', 'Pencil', 'Изменить профиль') +
       row('saved', 'Bookmark', 'Избранное') +
       row('black', 'ShieldBan', 'Чёрный список') +
@@ -1318,7 +1409,7 @@ actions.settings = () => {
       (demo
         ? row('alternate', 'Users', 'Демо · Сменить аккаунт')
         : row('logout', 'LogOut', 'Выйти на этом устройстве', '', 'danger')) +
-      '<p class="hint">SANEK · 3.1<br>Сообщения хранятся на сервере без сквозного шифрования.</p>',
+      '<p class="hint">SANEK · 3.2<br>Сообщения хранятся на сервере без сквозного шифрования.</p>',
   )
 }
 actions.alternate = () => location.assign('?as=' + (me.endsWith('1') ? 2 : 1))
@@ -1333,12 +1424,6 @@ actions.pattern = () => {
   localStorage.setItem('plain', document.documentElement.classList.toggle('plain') ? '1' : '0')
   actions.settings()
 }
-actions.mention = async (tag) => {
-  const users = await rpc('directory_v3', { term: tag })
-  const p = users.find((p) => p.nick === tag.toLowerCase())
-  if (!p) return info('Ник не найден')
-  return actions.profile(p.id)
-}
 actions.profile = async (id) => {
   const p = await rpc('person_card', { target: id })
   if (!p) return info('Профиль удалён')
@@ -1347,8 +1432,8 @@ actions.profile = async (id) => {
     self = id === me
   popup(
     self ? 'Мой профиль' : 'Профиль',
-    `<div class="identity">${avatar(id)}<h2>${E(p.display_name)}</h2><small>${E(nick(id))}</small></div>
- <div class="vote">${[1, -1].map((v, i) => `<button class="${r.mine === v ? 'selected' : ''}" ${act('vote', id + ':' + (r.mine === v ? 0 : v))} ${self ? 'disabled' : ''}>${I(i ? 'ThumbsDown' : 'ThumbsUp', 19)} ${i ? r.dislikes : r.likes}</button>`).join('')}</div>
+    `<div class="identity">${avatar(id)}<h2>${E(p.display_name)}${mark4(id)}</h2><small>${E(nick(id))}</small></div>
+ ${self ? '' : R4('report4', 'Пожаловаться', id, 'ShieldBan')}<div class="vote">${[1, -1].map((v, i) => `<button class="${r.mine === v ? 'selected' : ''}" ${act('vote', id + ':' + (r.mine === v ? 0 : v))} ${self ? 'disabled' : ''}>${I(i ? 'ThumbsDown' : 'ThumbsUp', 19)} ${i ? r.dislikes : r.likes}</button>`).join('')}</div>
  ${p.bio ? `<p class="about">${E(p.bio)}</p>` : ''}
  ${p.birth ? `<p class="birth">${I('Calendar', 17)} ${p.birth.split('-').reverse().join('.')} ${!p.visible ? '· только вы' : ''}</p>` : ''}
  ${self ? primary('editProfile', 'Изменить профиль') + row('black', 'ShieldBan', 'Чёрный список') : (p.blocked ? '' : primary('dm', 'Написать', id)) + row(p.blocked ? 'unblock' : 'block', 'Ban', p.blocked ? 'Разблокировать' : 'В чёрный список', id, p.blocked ? '' : 'danger')}`,
@@ -1387,11 +1472,48 @@ actions.editProfile = async () => {
  <div class="face"><label id="photoPick" title="Выбрать фото"><span id="preview">${avatar(me)}</span><input id="pic" type="file" accept="image/png,image/jpeg,image/webp" hidden><span>${I('Camera', 17)}</span></label>
  <button type="button" class="link" id="noPic">Убрать фото</button></div>
  <label>Имя<input name="label" required maxlength="40" value="${E(p.display_name)}"></label>
- <label>О себе<textarea name="about" rows="3" maxlength="300" placeholder="Несколько слов о вас">${E(p.bio)}</textarea></label>
+ <label>Ник <span id="nickPreview" class="link">@${E(p.nick)}</span>
+   <input id="handle" name="handle" value="${E(p.nick)}" required maxlength="25" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="handleHint handleStatus">
+   </label>
+   <small id="handleHint">3–24 символа: латинские буквы, цифры и _. После смены старый ник станет свободным.</small>
+   <small id="handleStatus" aria-live="polite" hidden></small>
+   <label>О себе<textarea name="about" rows="3" maxlength="300" placeholder="Несколько слов о вас">${E(p.bio)}</textarea></label>
  <label>Дата рождения<input type="date" name="dob" value="${E(p.birth)}" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}"></label>
  <label class="inline"><input name="visible" type="checkbox" ${p.visible ? 'checked' : ''}>Показывать дату в профиле</label>
  <button class="primary">Сохранить</button></form>`,
   )
+  const handle = $('#handle'),
+    status = $('#handleStatus'),
+    preview = $('#nickPreview')
+  const normalized = () => handle.value.trim().replace(/^@/, '').toLowerCase()
+  const valid = (value) => /^[a-z0-9_]{3,24}$/.test(value)
+  let checkTimer,
+    generation = 0
+  function report(text, ok = false) {
+    status.hidden = !text
+    status.textContent = text
+    status.classList.toggle('danger', !ok)
+  }
+  handle.oninput = () => {
+    clearTimeout(checkTimer)
+    const n = ++generation,
+      value = normalized()
+    preview.textContent = '@' + value
+    if (!valid(value)) return report('Проверьте длину и символы ника.')
+    if (value === p.nick) return report('')
+    report('Проверяем…', true)
+    checkTimer = setTimeout(async () => {
+      if (!handle.isConnected) return
+      try {
+        const users = await rpc('directory_v3', { term: value })
+        if (n !== generation) return
+        const occupied = users.some((u) => u.nick === value && u.id !== me)
+        report(occupied ? 'Этот ник уже занят' : '@' + value + ' свободен', !occupied)
+      } catch {
+        if (n === generation) report('Проверим ник при сохранении.', true)
+      }
+    }, 320)
+  }
   $('#pic').onchange = async (e) => {
     const form = $('#editForm')
     busy(form, true)
@@ -1414,7 +1536,13 @@ actions.editProfile = async () => {
     if (!f.label.trim()) return info('Введите имя')
     busy(form, true)
     try {
-      await rpc('save_profile', {
+      const new_nick = normalized()
+      if (!valid(new_nick)) return report('Проверьте длину и символы ника.')
+      clearTimeout(checkTimer)
+      generation++
+      await rpc('edit_profile_v32', {
+        previous_nick: p.nick,
+        new_nick,
         label: f.label.trim(),
         about: f.about.trim(),
         image_data: picture,
@@ -1424,7 +1552,13 @@ actions.editProfile = async () => {
       await actions.profile(me)
       account()
       renderList()
+      renderHead()
       paint()
+      if (new_nick !== p.nick) info('Ник изменён на @' + new_nick)
+    } catch (err) {
+      const reason = message(err)
+      if (/ник/i.test(reason)) report(reason)
+      else fail(err)
     } finally {
       busy(form, false)
     }
@@ -1688,6 +1822,13 @@ actions.attach = () => {
   popup(
     'Вложение',
     row('pick', 'Paperclip', 'Фото или файл') +
+      (upload?.image ? R4('blur4', 'Переключить спойлер фото', '', 'Info') : '') +
+      R4('video4', 'Видеокружок · до 20 секунд', '', 'Globe2') +
+      R4('stickers4', 'Стикеры', '', 'ThumbsUp') +
+      R4('timed4', 'Отложить текст', 'schedule', 'Calendar') +
+      R4('timed4', 'Исчезающий текст', 'vanish', 'Trash2') +
+      (r.peer ? R4('secret4', 'Зашифрованный текст', '', 'LockKeyhole') : '') +
+      R4('format4', 'Форматирование', '', 'Pencil') +
       (r.title && r.kind !== 'saved' ? row('poll', 'CheckCheck', 'Создать опрос') : '') +
       '<p class="hint">Фото JPG, PNG и WebP до 12 МБ сжимаются перед отправкой. Другие файлы до 2 МБ.</p>',
   )
@@ -1745,6 +1886,485 @@ function notifyChats(next) {
       }
     } catch {}
   }
+}
+
+let verified4 = [],
+  site4 = {},
+  folder4 = ''
+const ctl4 = (op, args = {}) => rpc('control4', { op, ...args })
+const ext4 = (op, args = {}) => rpc('extra4', { op, ...args })
+const R4 = (op, label, id = '', icon = 'Users') => row(op, icon, label, id)
+const mark4 = (id) =>
+  verified4.includes(id) ? '<span style="color:#57baff" title="Подтверждён"> ✓</span>' : ''
+const code4 = (s) => '<p class="about" style="overflow-wrap:anywhere;user-select:all">' + E(s) + '</p>'
+const invite4 = new URL(location.href).searchParams.get('invite')
+if (invite4) sessionStorage.setItem('invite4', invite4)
+async function init4() {
+  site4 = await ctl4('status')
+  verified4 = await ctl4('verified')
+  const tick = async () => {
+    try {
+      await rpc('tick4')
+      verified4 = await ctl4('verified')
+    } catch {}
+  }
+  setInterval(() => {
+    if (messages.some((m) => m.vanish && Date.parse(m.vanish) <= Date.now())) {
+      messages = messages.filter((m) => !m.vanish || Date.parse(m.vanish) > Date.now())
+      paint()
+      schedule()
+    }
+  }, 1000)
+  tick()
+  setInterval(tick, 30000)
+}
+actions.mention = async (tag) => {
+  const x = await ctl4('resolve', { val: tag })
+  if (!x) return info('Ник не найден или чат закрыт')
+  if (x.person) {
+    if (x.person === me) return actions.profile(me)
+    await people([x.person])
+    return actions.dm(x.person)
+  }
+  if (x.joined) return select(x.dest)
+  return actions.join(x.dest)
+}
+actions.invite4 = (target) =>
+  popup('Приглашение', primary('redeem4', 'Вступить или отправить заявку', target))
+actions.redeem4 = async (target) => {
+  const dest = await ctl4('redeem', { target })
+  modal.close()
+  if (dest) return select(dest)
+  info('Заявка отправлена')
+}
+actions.report4 = async (key) => {
+  const m = key.startsWith('#') ? findMsg(key.slice(1)) : null
+  const reason = prompt('Что произошло? От 2 до 450 символов')?.trim()
+  if (!reason || reason.length < 2) return
+  await ctl4('report', {
+    target: m?.sender || (!key.startsWith('#') && key) || null,
+    dest: m || !key ? current : null,
+    val: (m ? 'Сообщение №' + m.id + ' · ' : '') + reason.slice(0, 450),
+  })
+  modal.close()
+  info('Жалоба отправлена модераторам')
+}
+actions.panel4 = async (id) => {
+  const dest = id || null,
+    s = await ctl4('status', { dest }),
+    r = rooms.find((x) => x.id === dest)
+  let html = s.handle ? code4('@' + s.handle) : ''
+  if (s.owner)
+    html +=
+      R4('handle4', 'Изменить @ник', dest, 'Pencil') +
+      R4('slow4', 'Медленный режим · ' + s.slow + ' с', dest, 'Calendar')
+  if (s.manager) {
+    const d = await ctl4('dashboard', { dest })
+    html += `<p class="hint">Участников ${d.users} · Сообщений ${d.posts} · За сутки ${d.today}${dest ? '' : ' · Чатов ' + d.rooms + ' · Онлайн ≈ ' + d.online + ' · Новых за сутки ' + d.fresh}</p>`
+    if (dest)
+      html +=
+        code4(
+          'Читателей за всё время · ' +
+            d.readers +
+            ' · Реакций · ' +
+            d.reactions +
+            ' · Комментариев · ' +
+            d.comments,
+        ) + R4('link4', 'Создать приглашение', id, 'Link')
+    if (s.owner && r?.kind === 'channel') html += R4('bot4', 'Бот для публикаций', id, 'Megaphone')
+    html += R4('manage4', 'Управление по @нику', id, 'ShieldBan')
+    for (const x of d.pending || [])
+      html +=
+        code4('Заявка @' + x.nick) +
+        R4('decide4', 'Принять', id + ':' + x.id + ':yes', 'Check') +
+        R4('decide4', 'Отклонить', id + ':' + x.id + ':no', 'X')
+    for (const x of d.rules || [])
+      html +=
+        code4('@' + x.nick + ' · ' + x.kind + ' · ' + x.reason) + R4('manage4', 'Управлять', id + ':' + x.id)
+    for (const x of d.flags || [])
+      html +=
+        code4([x.nick ? '@' + x.nick : '', x.title || x.dest, x.detail].filter(Boolean).join(' · ')) +
+        (x.nick ? R4('manage4', 'Управлять @' + x.nick, ':' + x.target) : '') +
+        R4('close4', 'Закрыть жалобу', x.id, 'Check')
+  }
+  if (dest) html += R4('report4', 'Пожаловаться на чат', '', 'ShieldBan')
+  popup(r ? title(r) : 'Администрирование', html)
+}
+actions.close4 = async (mid) => {
+  await ctl4('close', { mid: Number(mid) })
+  await actions.panel4('')
+}
+actions.decide4 = async (key) => {
+  const [dest, target, val] = key.split(':')
+  await ctl4('decide', { dest, target, val })
+  await actions.panel4(dest)
+}
+actions.manage4 = async (key) => {
+  let [id, target] = key.split(':'),
+    dest = id || null
+  if (!target) {
+    const val = prompt('Ник пользователя')?.trim().replace(/^@/, '')
+    if (!val) return
+    target = (await ctl4('resolve', { val }))?.person
+  }
+  if (!target || target === me) return info('Выберите другого пользователя')
+  const s = await ctl4('status', { dest })
+  await people([target])
+  const list = {
+    mute: 'Запретить писать',
+    ban: 'Заблокировать',
+    clear: 'Снять ограничения или права в группе',
+  }
+  if (s.owner) list.admin = 'Назначить администратором группы'
+  if (!dest && ['owner', 'admin'].includes(s.role))
+    list.verify = verified4.includes(target) ? 'Снять галочку' : 'Выдать галочку'
+  if (!dest && s.role === 'owner')
+    Object.assign(list, {
+      admin: 'Администратор сайта',
+      mod: 'Модератор сайта',
+      user: 'Обычный пользователь',
+    })
+  popup(
+    nick(target) + ' · ' + (dest ? 'чат' : 'весь сайт'),
+    Object.entries(list)
+      .map(([op, label]) => R4('rule4', label, [id, target, op].join(':'), 'ShieldBan'))
+      .join(''),
+  )
+}
+actions.rule4 = async (key) => {
+  const [id, target, op] = key.split(':'),
+    dest = id || null
+  let val = '',
+    extra = 0
+  if (['ban', 'mute'].includes(op)) {
+    val = prompt('Причина')?.trim()
+    if (!val) return
+    const n = prompt('Срок в минутах, 0 — бессрочно', '60')
+    if (!n?.trim()) return
+    extra = Number(n)
+    if (!Number.isInteger(extra) || extra < 0) return info('Проверьте срок')
+  }
+  if (!dest && ['admin', 'mod', 'user'].includes(op)) {
+    if (!confirm('Сменить роль ' + nick(target) + ' на ' + op + '?')) return
+    await ctl4('role', { target, val: op })
+  } else await ctl4(op, { dest, target, val, extra })
+  verified4 = await ctl4('verified')
+  await actions.panel4(id)
+  info('Сохранено')
+}
+actions.handle4 = async (dest) => {
+  const val = prompt(
+    '3–24 символа · a–z, 0–9 и _ · пусто для удаления',
+    (await ctl4('status', { dest })).handle || '',
+  )
+  if (val === null) return
+  await ctl4('handle', { dest, val: val.trim().replace(/^@/, '') })
+  await actions.panel4(dest)
+}
+actions.slow4 = async (dest) => {
+  const n = prompt('Пауза между сообщениями в секундах от 0 до 3600', '10')
+  if (!n) return
+  await ctl4('slow', { dest, extra: Number(n) })
+  await actions.panel4(dest)
+}
+actions.link4 = async (dest) => {
+  const n = prompt('Число использований от 1 до 500', '10')
+  if (!n) return
+  const h = Number(prompt('Срок ссылки в часах от 1 до 168', '24'))
+  if (!Number.isInteger(h) || h < 1 || h > 168) return info('Проверь срок')
+  const token = await ctl4('link', {
+    dest,
+    mid: h,
+    extra: Number(n),
+    val: confirm('Принимать по заявкам? Отмена — свободный вход по ссылке.') ? 'ask' : 'instant',
+  })
+  popup('Приглашение · ' + h + ' ч', code4(location.origin + location.pathname + '?invite=' + token))
+}
+actions.bot4 = (id) =>
+  popup(
+    'Бот канала',
+    R4('token4', 'Выпустить новый токен', id, 'Link') + R4('token4', 'Отключить', id + ':off', 'X'),
+  )
+actions.token4 = async (key) => {
+  if (!confirm('Предыдущий токен перестанет работать. Продолжить?')) return
+  const [dest, off] = key.split(':'),
+    secret = await ext4(off ? 'revoke' : 'bot', { dest })
+  if (off) {
+    modal.close()
+    return info('Бот отключён')
+  }
+  popup(
+    'Секрет бота',
+    '<p>Храни токен только на сервере бота. POST на /rest/v1/rpc/bot_post4 в Supabase с заголовками apikey (публичный ключ) и Content-Type application/json.</p>' +
+      code4(JSON.stringify({ secret, content: 'Привет' })),
+  )
+}
+actions.sessions4 = async () => {
+  const sessions = await ext4('sessions')
+  popup(
+    'Устройства',
+    sessions
+      .map((x) => code4(new Date(x.created).toLocaleString() + ' · ' + (x.device || 'Браузер')))
+      .join('') + (!demo ? primary('others4', 'Выйти на остальных устройствах') : 'Демо без авторизации'),
+  )
+}
+actions.others4 = async () => {
+  if (!confirm('Завершить остальные сеансы?')) return
+  const { error } = await db.auth.signOut({ scope: 'others' })
+  if (error) throw error
+  modal.close()
+  info('Обновление остальных сессий отключено')
+}
+actions.comments4 = async (key) => {
+  const [id, dest = current] = key.split(':')
+  const list = await ext4('comments', { dest, mid: Number(id) })
+  popup(
+    'Комментарии',
+    `<input id="comment4" maxlength="800" placeholder="Написать комментарий">${primary('comment4', 'Отправить', id + ':' + dest)}` +
+      list.map((x) => code4('@' + x.nick + ' · ' + time(x.created) + ' · ' + x.body)).join(''),
+  )
+}
+actions.comment4 = async (key) => {
+  const [id, dest] = key.split(':')
+  await ext4('comment', { dest, mid: Number(id), val: $('#comment4').value })
+  await actions.comments4(key)
+}
+
+const local4 = (k) => JSON.parse(localStorage.getItem('sanek4-' + me + k) || '[]')
+const save4 = (k, x) => localStorage.setItem('sanek4-' + me + k, JSON.stringify(x))
+actions.folders4 = () => {
+  const items = [...new Set(local4('folders').map((x) => x[1]))]
+  popup(
+    folder4 ? 'Папка · ' + folder4 : 'Папки на устройстве',
+    R4('filter4', 'Все чаты') +
+      items.map((x) => R4('filter4', x, x)).join('') +
+      '<p class="hint">Чтобы добавить чат, выбери «В папку» в меню чата.</p>',
+  )
+}
+actions.filter4 = (id) => {
+  folder4 = id
+  tab = 'all'
+  modal.close()
+  renderList()
+}
+actions.folder4 = () => {
+  const list = local4('folders'),
+    n = prompt('Имя папки · пусто для удаления из папки', list.find((x) => x[0] === current)?.[1] || '')
+  if (n === null) return
+  save4('folders', [
+    ...list.filter((x) => x[0] !== current),
+    ...(n.trim() ? [[current, n.trim().slice(0, 30)]] : []),
+  ])
+  actions.filter4('')
+  info('Сохранено на этом устройстве')
+}
+actions.stories4 = async () => {
+  const list = await ext4('stories')
+  popup(
+    'Истории · 24 часа',
+    R4('story4', 'Опубликовать для всех', '', 'SquarePen') +
+      list
+        .map(
+          (x) =>
+            `<article class="story4"><b>@${E(x.nick)}</b> · ${time(x.created)}${x.person === me ? btn('delstory4', 'Trash2', 'Удалить', x.id) : ''}${safePhoto(x.photo) ? `<img src="${x.photo}" alt="История">` : ''}${code4(x.body)}</article>`,
+        )
+        .join(''),
+  )
+}
+actions.story4 = () =>
+  popup(
+    'Новая история',
+    '<textarea id="story4" maxlength="300" placeholder="Текст истории"></textarea><input type="file" id="picture4" accept="image/jpeg,image/png,image/webp">' +
+      primary('poststory4', 'Опубликовать на 24 часа'),
+  )
+actions.poststory4 = async () => {
+  const f = $('#picture4').files[0]
+  await ext4('story', { val: $('#story4').value, pic: f ? await encode(f) : null })
+  await actions.stories4()
+}
+actions.delstory4 = async (val) => {
+  await ext4('deleteStory', { val })
+  if (modal.open) await actions.stories4()
+}
+actions.queue4 = async () => {
+  const list = await ext4('queue')
+  popup(
+    'Отложенные',
+    list
+      .map(
+        (x) =>
+          code4(new Date(x.at_time).toLocaleString() + ' · ' + x.body) + R4('cancel4', 'Отменить', x.id, 'X'),
+      )
+      .join('') || empty('Нет запланированных сообщений'),
+  )
+}
+actions.cancel4 = async (val) => {
+  await ext4('cancel', { val })
+  if (modal.open) await actions.queue4()
+}
+actions.timed4 = (op) =>
+  popup(
+    op === 'schedule' ? 'Отправить позднее' : 'Удалить в указанное время',
+    `<textarea id="timed4" maxlength="4000" placeholder="Текст сообщения">${E(input().value)}</textarea><input type="datetime-local" id="when4"><p class="hint">Местное время · ${op === 'schedule' ? 'до 90 дней' : 'до 7 дней'}</p>${primary('sendtime4', op === 'schedule' ? 'Запланировать' : 'Отправить', op + ':' + current)}`,
+  )
+actions.sendtime4 = async (key) => {
+  const [op, dest] = key.split(':'),
+    val = $('#timed4').value.trim(),
+    d = new Date($('#when4').value)
+  if (!val || !Number.isFinite(+d)) return info('Укажи текст и время')
+  await ext4(op, { dest, val, at_time: d.toISOString() })
+  if (dest === current && input().value.trim() === val) {
+    input().value = ''
+    input().dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  modal.close()
+  info(op === 'schedule' ? 'Запланировано' : 'Отправлено')
+  await refresh(true)
+}
+actions.stickers4 = () => {
+  const packs = local4('stickers')
+  popup(
+    'Стикеры на устройстве',
+    '<input id="pack4" placeholder="Название набора" maxlength="24"><input type="file" id="sticker4" accept="image/png,image/webp,image/jpeg">' +
+      R4('addstick4', 'Добавить в набор', '', 'SquarePen') +
+      [...new Set(packs.map((x) => x[0]))]
+        .map(
+          (n) =>
+            code4(n) +
+            packs
+              .map(([name, src], i) =>
+                n === name && safePhoto(src)
+                  ? `<button ${act('stick4', i)}><img width="72" alt="Отправить" src="${src}"></button>${btn('delstick4', 'X', 'Удалить', i)}`
+                  : '',
+              )
+              .join(''),
+        )
+        .join(''),
+  )
+}
+actions.addstick4 = async () => {
+  const n = $('#pack4').value.trim() || 'Мои'
+  const image = await encode($('#sticker4').files[0], true)
+  save4('stickers', [[n, image], ...local4('stickers')])
+  actions.stickers4()
+}
+actions.delstick4 = (i) => {
+  save4(
+    'stickers',
+    local4('stickers').filter((_, j) => j !== +i),
+  )
+  actions.stickers4()
+}
+actions.stick4 = async (i) => {
+  await rpc('send_post', {
+    dest: current,
+    request_id: uid(),
+    txt: '🎨',
+    image_data: local4('stickers')[i][1],
+  })
+  modal.close()
+  await refresh(true)
+}
+actions.video4 = () => {
+  modal.close()
+  return record(true)
+}
+actions.reveal4 = (_, el) => el.classList.toggle('uncovered4')
+actions.blur4 = () => {
+  if (!upload?.image) return info('Сначала прикрепи фотографию')
+  upload.hidden = !upload.hidden
+  modal.close()
+  info(upload.hidden ? 'Фото под спойлером' : 'Фото открыто')
+}
+actions.format4 = () =>
+  popup('Оформление текста', code4('**жирный**   _курсив_   ~~зачёркнутый~~   `код`   ||спойлер||'))
+const preview4 = (s) =>
+  s?.startsWith('S4.') ? '🔒 Зашифрованный текст' : s?.replace(/\|\|.*?(?:\|\||$)/gs, '[Спойлер]')
+const fmt4 = (s) =>
+  E(s).replace(/\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|`([^`\n]+)`|_([^_\n]+)_/g, (_, b, t, c, i) =>
+    b
+      ? '<strong>' + b + '</strong>'
+      : t
+        ? '<s>' + t + '</s>'
+        : c
+          ? '<code>' + c + '</code>'
+          : '<em>' + i + '</em>',
+  )
+actions.speech4 = async (id) => {
+  const S = window.SpeechRecognition || window.webkitSpeechRecognition
+  if (!S || !HTMLMediaElement.prototype.captureStream)
+    return info('Распознавание аудиодорожки недоступно в браузере')
+  if (
+    !confirm('Браузер может отправить голосовое сообщение сервису распознавания. Разрешить для этой записи?')
+  )
+    return
+  const m = findMsg(id)
+  if (!blobs.has(m.id)) await actions.getFile(id)
+  const audio = $('[data-mid="' + m.id + '"] audio')
+  if (!audio) return info('Запись недоступна')
+  audio.pause()
+  audio.currentTime = 0
+  const recognition = new S()
+  recognition.lang = 'ru-RU'
+  recognition.continuous = true
+  let result = ''
+  recognition.onresult = (e) => {
+    result = Array.from(e.results, (x) => x[0].transcript).join(' ')
+  }
+  recognition.onerror = (e) => info('Распознавание недоступно · ' + e.error)
+  recognition.onend = () => {
+    if (result) popup('Расшифровка', code4(result))
+  }
+  const track = audio.captureStream().getAudioTracks()[0]
+  if (!track) return info('Нет аудиодорожки')
+  recognition.start(track)
+  audio.onended = () => recognition.stop()
+  modal.close()
+  await audio.play()
+}
+const base4 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+const unbase4 = (s) => Uint8Array.from(atob(s), (x) => x.charCodeAt(0))
+actions.secret4 = (id) => {
+  popup(
+    'Шифрование текста',
+    '<p>Передай общий ключ собеседнику лично. Ключ не сохраняется. Никогда не отправляй его в чат. Вложения и обычные сообщения не шифруются этим режимом.</p><input type="password" id="pass4" autocomplete="off" placeholder="Общий ключ">' +
+      (id
+        ? ''
+        : R4('gen4', 'Создать ключ', '', 'LockKeyhole') +
+          '<textarea id="secret4" maxlength="2200" placeholder="Секретное сообщение"></textarea>') +
+      primary('crypt4', id ? 'Прочитать' : 'Зашифровать и отправить', id),
+  )
+}
+actions.gen4 = () => {
+  const i = $('#pass4')
+  i.type = 'text'
+  i.value = base4(crypto.getRandomValues(new Uint8Array(32)))
+  i.select()
+}
+actions.crypt4 = async (id) => {
+  const dest = current,
+    raw = $('#pass4').value.trim(),
+    body = id ? findMsg(id)?.body : $('#secret4').value
+  if (!body || !room()?.peer || !/^[\w+/]{43}=$/.test(raw)) return info('Проверь ключ и текст')
+  const key = await crypto.subtle.importKey('raw', unbase4(raw), 'AES-GCM', false, ['encrypt', 'decrypt'])
+  const params = {
+    name: 'AES-GCM',
+    additionalData: new TextEncoder().encode(dest),
+    iv: id ? unbase4(body.split('.')[1]) : crypto.getRandomValues(new Uint8Array(12)),
+  }
+  if (id) {
+    try {
+      const plain = await crypto.subtle.decrypt(params, key, unbase4(body.split('.')[2]))
+      return popup('Личное сообщение', code4(new TextDecoder().decode(plain)))
+    } catch {
+      return info('Не удалось расшифровать')
+    }
+  }
+  if (new TextEncoder().encode(body).length > 2950) return info('Сократи текст до 2950 байт')
+  const cipher = await crypto.subtle.encrypt(params, key, new TextEncoder().encode(body))
+  await rpc('send_post', { dest, request_id: uid(), txt: 'S4.' + base4(params.iv) + '.' + base4(cipher) })
+  modal.close()
+  await refresh(true)
 }
 
 start().catch((e) => bootError(message(e)))

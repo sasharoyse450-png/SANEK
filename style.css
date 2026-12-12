@@ -1538,14 +1538,16 @@ dialog > header {
 }
 @media (max-width: 760px) {
   .flight {
-    transform: translate(197px, 150px) scale(.68);
+    transform: translate(197px, 150px) scale(0.68);
   }
   .art {
     transform: translateY(-45%);
   }
 }
 @media (min-width: 500px) and (max-width: 760px) {
-  .flight { transform: translate(225px, 190px) scale(.6); }
+  .flight {
+    transform: translate(225px, 190px) scale(0.6);
+  }
 }
 .outbound {
   max-width: 100%;
@@ -1553,4 +1555,45 @@ dialog > header {
   white-space: normal;
   overflow-wrap: anywhere;
   unicode-bidi: isolate;
+}
+
+.story4 {
+  border-top: 1px solid #8884;
+  padding: 16px 0;
+}
+.story4 img {
+  display: block;
+  width: 100%;
+  border-radius: 16px;
+  margin: 12px auto;
+}
+.circle4 {
+  display: block;
+  width: min(240px, 58vw);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 50%;
+  background: #000;
+}
+.fog4:not(.uncovered4) {
+  filter: blur(6px);
+  cursor: pointer;
+}
+.shot.sticker4 img {
+  width: 110px;
+}
+.sheet textarea,
+.sheet input[type='datetime-local'],
+.sheet input[type='file'] {
+  width: 100%;
+  padding: 12px;
+  margin: 8px 0;
+  border-radius: 12px;
+  color: inherit;
+  background: #8882;
+  border: 1px solid #8884;
+}
+.sheet textarea {
+  min-height: 110px;
+  resize: vertical;
 }

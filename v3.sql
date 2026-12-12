@@ -1,5 +1,6 @@
--- SANEK 3.1. Run this file only, on top of schema.sql + upgrade.sql.
+-- SANEK 4. Run this file only, on top of schema.sql + upgrade.sql.
 begin;
+alter table public.messages add column if not exists vanish timestamptz;
 do $$ begin
  if to_regclass('public.cleared') is null then raise exception 'Сначала выполните upgrade.sql (SANEK 2)'; end if;
 end $$;
@@ -222,7 +223,7 @@ begin
  if reply is not null and not exists(select from public.messages where id=reply and room=dest) then raise exception 'Сообщение удалено'; end if;
  if source_id is not null then
   select m.* into orig from public.messages m join public.rooms r on r.id=m.room
-   where m.id=source_id and (r.kind='global' or uid=any(r.members))
+   where m.id=source_id and (m.vanish is null or m.vanish>now()) and public.allowed4(m.room,false) and (r.kind='global' or uid=any(r.members))
    and not exists(select from public.hidden_messages where owner=uid and message=m.id)
    and not exists(select from public.cleared where owner=uid and room=m.room and upto>=m.id)
    and not exists(select from public.blocks where owner=uid and target=m.sender and r.title is not null);
@@ -289,7 +290,7 @@ create or replace function public.timeline(dest uuid,older bigint default null,n
  )
  select coalesce(jsonb_agg(to_jsonb(t) order by t.id),'[]'::jsonb) from (
  select m.id,m.body,m.sender,m.sent,(m.photo is not null) has_photo,m.edited,m.copied,m.parent,m.nonce,
- m.choices,m.ended,
+ m.choices,m.ended,m.vanish,
  case when m.choices is not null then (select jsonb_agg(to_jsonb(totals)) from
  (select b.choice,count(*) n,bool_or(b.person=auth.uid()) mine from public.ballots b where b.message=m.id group by b.choice) totals) end totals,
  a.filename,a.bytes,a.format,q.sender quote_author,left(q.body,150) quote,
@@ -308,7 +309,7 @@ create or replace function public.directory_v3(ids uuid[] default null,term text
  returns table(id uuid,nick text,display_name text,avatar text) language sql stable set search_path='' as $$
  select p.id,p.nick,p.display_name,p.avatar from public.profiles p where p.id=any(ids)
  or (term is not null and (strpos(p.nick,lower(term))>0 or strpos(lower(p.display_name),lower(term))>0))
- order by p.nick limit 60
+ order by (p.nick=lower(term)) desc nulls last,p.nick limit 60
 $$;
 create or replace function public.person_card(target uuid) returns jsonb language sql stable set search_path='' as $$
  select to_jsonb(p)||jsonb_build_object('birth',b.birthday,'visible',b.visible,'rating',public.rating(p.id),
@@ -385,10 +386,11 @@ declare uid uuid:=auth.uid();
 begin
  -- Trusted administrative imports have no Auth identity. Client writes additionally require RLS.
  if uid is null then return new; end if;
+ if tg_table_name='messages' and current_setting('sanek.queued',true)='yes' then uid:=new.sender; end if;
  if tg_table_name='rooms' then
   if new.kind<>'saved' then perform sanek_private.consume(uid,'rooms',60,6); end if;
  elsif tg_table_name='messages' then
-  if new.sender<>uid or not public.can_send(new.room) then raise exception 'Нет доступа к отправке'; end if;
+  if new.sender<>uid or (auth.uid()=uid and not public.can_send(new.room)) then raise exception 'Нет доступа к отправке'; end if;
   if tg_op='INSERT' then
    perform sanek_private.consume(uid,'posts',10,18);
    perform sanek_private.consume(uid,'minute',60,80);
@@ -447,6 +449,252 @@ begin
  execute format('grant execute on function %s to authenticated',fn);
  end loop;
 end $$;
+-- SANEK 3.2: handles are unique. Account ownership and message IDs never change.
+create or replace function public.edit_profile_v32(
+    label text, about text, image_data text, dob date, show_birth boolean,
+    previous_nick text, new_nick text
+) returns void language plpgsql security definer set search_path='' as $$
+declare
+    uid uuid := auth.uid();
+    handle text := lower(regexp_replace(trim(new_nick),'^@',''));
+    present text;
+begin
+    if uid is null then raise exception 'Войдите заново'; end if;
+    if handle is null or handle !~ '^[a-z0-9_]{3,24}$' then
+        raise exception 'Ник должен содержать от 3 до 24 символов: a–z, 0–9 или _';
+    end if;
+    select nick into present from public.profiles where id=uid for update;
+    if not found or present is distinct from previous_nick then
+        raise exception 'Профиль изменился. Откройте его заново.';
+    end if;
+    if present<>handle then
+        begin
+            update public.profiles set nick=handle where id=uid;
+        exception when unique_violation then
+            raise exception 'Этот ник уже занят';
+        end;
+    end if;
+    perform public.save_profile(label,about,image_data,dob,show_birth);
+end $$;
+create or replace function public.current_handles(ids uuid[]) returns jsonb
+language sql stable security invoker set search_path='' as $$
+    select coalesce(jsonb_object_agg(id,nick),'{}'::jsonb) from public.profiles where id=any(ids)
+$$;
+revoke all on function public.edit_profile_v32(text,text,text,date,boolean,text,text),public.current_handles(uuid[]) from public,anon;
+grant execute on function public.edit_profile_v32(text,text,text,date,boolean,text,text),public.current_handles(uuid[]) to authenticated;
+
+
+
+
+-- SANEK 4
+alter table public.profiles add column if not exists joined4 timestamptz;
+alter table public.profiles alter column joined4 set default now();
+create table if not exists sanek_private.presence(person uuid primary key references public.profiles on delete cascade, seen timestamptz);
+create table if not exists sanek_private.staff(person uuid primary key references public.profiles on delete cascade,role text not null check(role in ('owner','admin','mod','user')),verified boolean default false);
+create table if not exists sanek_private.sanctions(person uuid references public.profiles on delete cascade, scope uuid,kind text check(kind in ('ban','mute','admin')),until_at timestamptz not null,reason text,primary key(person,scope));
+create table if not exists sanek_private.flags(id bigint generated always as identity primary key,author uuid, target uuid,dest uuid,detail text,created timestamptz default now(),done boolean default false);
+create table if not exists sanek_private.links(token uuid primary key default gen_random_uuid(),dest uuid references public.rooms on delete cascade,expires timestamptz,remaining int,approval boolean);
+create table if not exists sanek_private.requests(dest uuid references public.rooms on delete cascade,person uuid references public.profiles on delete cascade,primary key(dest,person));
+alter table public.rooms add column if not exists handle text unique check(handle ~ '^[a-z0-9_]{3,24}$'),add column if not exists slow int default 0;
+alter table public.messages add column if not exists vanish timestamptz;
+create table if not exists sanek_private.stories(id uuid primary key default gen_random_uuid(),person uuid references public.profiles on delete cascade,body text,photo text,created timestamptz default now());
+create table if not exists sanek_private.comments(id bigint generated always as identity primary key,person uuid references public.profiles on delete cascade,mid bigint references public.messages on delete cascade,body text,created timestamptz default now());
+create table if not exists sanek_private.queue(id uuid primary key default gen_random_uuid(),person uuid references public.profiles on delete cascade,dest uuid references public.rooms on delete cascade,body text,at_time timestamptz);
+revoke all on all tables in schema sanek_private from anon,authenticated,public;
+
+create or replace function public.allowed4(dest uuid,writing boolean) returns boolean language sql stable security definer set search_path='' as $$
+ select auth.uid() is not null and not exists(select from sanek_private.sanctions s where s.person=auth.uid() and s.scope in ('00000000-0000-0000-0000-000000000000'::uuid,dest) and s.until_at>now() and (s.kind='ban' or writing and s.kind='mute'))
+$$;
+drop policy if exists allowed_rooms on public.rooms;
+create policy allowed_rooms on public.rooms as restrictive for select to authenticated using(public.allowed4(id,false));
+drop policy if exists live_messages on public.messages;
+create policy live_messages on public.messages as restrictive for select to authenticated using(public.allowed4(room,false) and (vanish is null or vanish>now()));
+create or replace function sanek_private.check4() returns trigger language plpgsql security definer set search_path='' as $$
+declare delay int; boss uuid;
+begin
+ if tg_table_name='messages' then
+ if not exists(select from public.rooms r where r.id=new.room and (r.kind='global' or new.sender=any(r.members)) and (r.kind<>'channel' or r.creator=new.sender)) or exists(select from sanek_private.sanctions s where s.person=new.sender and s.scope in ('00000000-0000-0000-0000-000000000000'::uuid,new.room) and s.kind in ('mute','ban') and s.until_at>now()) then raise exception 'Отправка ограничена'; end if;
+ select slow,creator into delay,boss from public.rooms where id=new.room;
+ if tg_op='INSERT' and delay>0 and boss is distinct from new.sender then
+ perform pg_advisory_xact_lock(hashtext(new.sender::text));
+ if exists(select from public.messages where room=new.room and sender=new.sender and sent>clock_timestamp()-make_interval(secs=>delay)) then raise exception 'Включён медленный режим. Подождите.'; end if;
+ end if;
+ elsif tg_table_name='rooms' then
+ if new.handle is not null then
+ perform pg_advisory_xact_lock(hashtext(new.handle));
+ if exists(select from public.profiles where nick=new.handle) then raise exception 'Ник уже занят';end if;
+ end if;
+ if exists(select from sanek_private.sanctions s where s.scope=new.id and s.person=any(new.members) and s.kind='ban' and s.until_at>now() and (tg_op='INSERT' or not s.person=any(old.members))) then raise exception 'Доступ ограничен';end if;
+ else
+ perform pg_advisory_xact_lock(hashtext(new.nick));
+ if exists(select from public.rooms where handle=new.nick) then raise exception 'Ник уже занят';end if;
+ end if;
+ return new;
+end $$;
+drop trigger if exists check4 on public.messages;
+create trigger check4 before insert or update of body on public.messages for each row execute function sanek_private.check4();
+drop trigger if exists check4 on public.rooms;
+create trigger check4 before insert or update of members,handle on public.rooms for each row execute function sanek_private.check4();
+drop trigger if exists check4 on public.profiles;
+create trigger check4 before insert or update of nick on public.profiles for each row execute function sanek_private.check4();
+
+create or replace function public.control4(op text,dest uuid default null,target uuid default null,val text default '',extra int default 0,mid bigint default null)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare u uuid:=auth.uid(); z uuid:='00000000-0000-0000-0000-000000000000'; sc uuid:=coalesce(dest,z); r public.rooms; role4 text; tr text; boss boolean; manager boolean; member boolean; k uuid; l sanek_private.links; result jsonb;
+begin
+ if u is null or not exists(select from public.profiles where id=u) then raise exception 'Нужен профиль';end if;
+ if not public.allowed4(null,false) then raise exception 'Аккаунт заблокирован · %',(select reason from sanek_private.sanctions where person=u and scope=z);end if;
+ select coalesce((select role from sanek_private.staff where person=u),'user') into role4;
+ select coalesce((select role from sanek_private.staff where person=target),'user') into tr;
+ select * into r from public.rooms where id=dest;
+ member:=coalesce((r.kind='global' or u=any(r.members)) and public.allowed4(dest,false),false);
+ boss:=coalesce(r.creator=u and r.title is not null and r.kind not in ('global','saved') and member,false);
+ manager:=case when dest is null then role4 in ('owner','admin','mod') else boss or (member and exists(select from sanek_private.sanctions where person=u and scope=dest and kind='admin' and until_at>now())) end;
+ if op='status' then return jsonb_build_object('role',role4,'manager',manager,'owner',boss,'handle',case when member then r.handle end,'slow',case when member then r.slow end);
+ elsif op='verified' then return coalesce((select jsonb_agg(person) from sanek_private.staff where verified),'[]');
+ elsif op='resolve' then
+ select id into k from public.profiles where nick=lower(val);if found then return jsonb_build_object('person',k);end if;
+ select * into r from public.rooms where handle=lower(val) and (kind in ('channel','public_group') or u=any(members)) and public.allowed4(id,false);
+ if found then return jsonb_build_object('dest',r.id,'joined',u=any(r.members));end if;return null;
+ elsif op='report' and (target is not null or member) and length(trim(val)) between 2 and 500 then
+ perform sanek_private.consume(u,'report',60,4);
+ insert into sanek_private.flags(author,target,dest,detail) values(u,target,dest,left(val,500));return 'true';
+ elsif op='dashboard' and manager then
+ return jsonb_build_object('users',case when dest is null then (select count(*) from public.profiles) else cardinality(r.members) end,
+ 'online',case when dest is null then (select count(*) from sanek_private.presence where seen>now()-interval '2 minutes') end,
+ 'fresh',case when dest is null then (select count(*) from public.profiles where joined4>now()-interval '1 day') end,
+ 'posts',(select count(*) from public.messages m where dest is null or m.room=dest),
+ 'comments',(select count(*) from sanek_private.comments c join public.messages m on c.mid=m.id where m.room=dest),
+ 'readers',(select count(*) from public.activity a where a.room=dest and a.seen>0),
+ 'reactions',(select count(*) from public.reactions a join public.messages m on a.message=m.id where m.room=dest),
+ 'today',(select count(*) from public.messages m where (dest is null or m.room=dest) and m.sent>now()-interval '1 day'),
+ 'rooms',(select count(*) from public.rooms where dest is null),
+ 'flags',(select jsonb_agg(to_jsonb(f)) from (select a.id,a.target,a.detail,a.dest,p.nick,t.title from sanek_private.flags a left join public.profiles p on p.id=a.target left join public.rooms t on t.id=a.dest where not a.done and control4.dest is null order by a.id desc limit 50) f),
+ 'pending',(select jsonb_agg(jsonb_build_object('id',p.id,'nick',p.nick)) from sanek_private.requests q join public.profiles p on p.id=q.person where q.dest=control4.dest),
+ 'rules',(select jsonb_agg(jsonb_build_object('id',p.id,'nick',p.nick,'kind',s.kind,'reason',s.reason)) from sanek_private.sanctions s join public.profiles p on p.id=s.person where s.scope=sc and s.until_at>now()));
+ elsif op='close' and dest is null and manager then update sanek_private.flags set done=true where id=mid;
+ elsif op='role' and dest is null and role4='owner' and target<>u and tr<>'owner' and val in ('admin','mod','user') then
+ insert into sanek_private.staff(person,role) values(target,val) on conflict(person) do update set role=excluded.role;
+ elsif op='verify' and role4 in ('admin','owner') and dest is null then
+ insert into sanek_private.staff(person,role,verified) values(target,'user',true) on conflict(person) do update set verified=not sanek_private.staff.verified;
+ elsif op in ('mute','ban','admin','clear') and manager and target<>u and target is distinct from r.creator and (dest is not null or tr='user' or role4='owner' and tr<>'owner' or role4='admin' and tr='mod') then
+ if op='admin' and (not boss or not target=any(r.members) or exists(select from sanek_private.sanctions where scope=sc and person=target and kind='ban' and until_at>now())) or (not boss and exists(select from sanek_private.sanctions where person=target and scope=sc and kind='admin')) then raise exception 'Недостаточно прав'; end if;
+ if op='clear' then delete from sanek_private.sanctions where person=target and scope=sc;
+ else
+ insert into sanek_private.sanctions values(target,sc,op,case when extra>0 then now()+make_interval(mins=>extra) else 'infinity'::timestamptz end,left(val,200))
+ on conflict(person,scope) do update set kind=excluded.kind,until_at=excluded.until_at,reason=excluded.reason;
+ end if;
+ elsif op='handle' and boss then update public.rooms set handle=nullif(lower(trim(val)),'') where id=dest;
+ elsif op='slow' and boss and extra between 0 and 3600 then update public.rooms set slow=extra where id=dest;
+ elsif op='link' and manager and dest is not null and extra between 1 and 500 then
+ insert into sanek_private.links(dest,expires,remaining,approval) values(dest,now()+make_interval(hours=>greatest(1,least(168,coalesce(mid,24)))::int),extra,val='ask') returning token into k;return to_jsonb(k);
+ elsif op='redeem' then
+ select * into l from sanek_private.links where token=target and remaining>0 and expires>now() for update;
+ if not found or not public.allowed4(l.dest,false) then raise exception 'Приглашение недоступно';end if;
+ if not exists(select from public.rooms where id=l.dest and u=any(members)) then
+ if l.approval then insert into sanek_private.requests values(l.dest,u) on conflict do nothing; if not found then return 'null';end if;
+ else update public.rooms set members=array_append(members,u),updated_at=now() where id=l.dest;end if;
+ update sanek_private.links set remaining=remaining-1 where token=target;
+ if l.approval then return 'null';end if;
+ end if;return to_jsonb(l.dest);
+ elsif op='decide' and manager and dest is not null then
+ delete from sanek_private.requests q where q.dest=control4.dest and person=target;
+ if found and val='yes' then update public.rooms set members=array_append(members,target),updated_at=now() where id=dest and not target=any(members);end if;
+ else raise exception 'Недостаточно прав';end if;
+ return 'true';
+end $$;
+
+create table if not exists sanek_private.bots(token uuid primary key default gen_random_uuid(),person uuid references public.profiles on delete cascade,dest uuid unique references public.rooms on delete cascade);
+revoke all on sanek_private.bots from public,anon,authenticated;
+create or replace function public.bot_post4(secret uuid,content text) returns void language plpgsql security definer set search_path='' as $$
+declare b sanek_private.bots;
+begin
+ select x.* into b from sanek_private.bots x join public.rooms r on r.id=x.dest where x.token=secret and x.person=r.creator and r.kind='channel';
+ if not found or length(trim(content)) not between 1 and 3500 then raise exception 'Недоступно';end if;
+ perform sanek_private.consume(b.person,'bot',60,10);
+ insert into public.messages(room,sender,body) values(b.dest,b.person,'🤖 Бот · '||content);
+end $$;
+revoke all on function public.bot_post4(uuid,text) from public;
+grant execute on function public.bot_post4(uuid,text) to anon,authenticated;
+
+create or replace function public.tick4() returns void language plpgsql security definer set search_path='' as $$
+declare job sanek_private.queue;
+begin
+ if auth.uid() is not null and exists(select from public.profiles where id=auth.uid()) and public.allowed4(null,false) then
+ insert into sanek_private.presence values(auth.uid(),now()) on conflict(person) do update set seen=now();
+ end if;
+ delete from public.messages where vanish<=now();
+ delete from sanek_private.stories where created<=now()-interval '24 hours';
+ delete from sanek_private.links where expires<=now() or remaining<=0;
+ for job in select * from sanek_private.queue where at_time<=now() order by at_time limit 40 for update skip locked loop
+ begin
+ if exists(select from public.rooms r where r.id=job.dest and (r.kind='global' or job.person=any(r.members)) and
+ (r.title is not null or not exists(select from public.blocks b where b.owner=any(r.members) and b.target=any(r.members)))) then
+ perform set_config('sanek.queued','yes',true);
+ insert into public.messages(sender,room,body) values(job.person,job.dest,job.body);
+ perform set_config('sanek.queued','no',true);
+ end if;
+ delete from sanek_private.queue where id=job.id;
+ exception when others then
+ if job.at_time<now()-interval '24 hours' then delete from sanek_private.queue where id=job.id; end if;
+ end;
+ end loop;
+end $$;
+create index if not exists expiring4 on public.messages(vanish) where vanish is not null;
+create or replace function public.extra4(op text,dest uuid default null,val text default '',pic text default null,mid bigint default null,at_time timestamptz default null)
+ returns jsonb language plpgsql security definer set search_path='' as $$
+declare u uuid:=auth.uid();r public.rooms;k uuid;outp jsonb;
+begin
+ if not public.allowed4(dest,false) or not exists(select from public.profiles where id=u) then raise exception 'Нет доступа'; end if;
+ if op='stories' then
+ return (select coalesce(jsonb_agg(to_jsonb(t)),'[]') from (select s.id,s.person,s.created,s.body,s.photo,p.nick from sanek_private.stories s join public.profiles p on p.id=s.person where s.created>now()-interval '24 hours' and not exists(select from public.blocks b where (b.owner=u and b.target=s.person) or (b.owner=s.person and b.target=u)) order by created desc limit 30)t);
+ elsif op='deleteStory' then delete from sanek_private.stories where person=u and id=val::uuid;return 'true';
+ elsif op='story' and public.allowed4(null,true) and length(val)<=300 and (pic is not null or trim(val)<>'') and (pic is null or length(pic)<=260000 and pic ~ '^data:image/webp;base64,[a-zA-Z0-9+/]+=*$') then
+ perform sanek_private.consume(u,'story',86400,12);
+ insert into sanek_private.stories(person,body,photo) values(u,val,pic);return 'true';
+ elsif op='sessions' then
+ if to_regclass('auth.sessions') is not null then
+ execute 'select jsonb_agg(jsonb_build_object(''device'',left(user_agent,150),''created'',created_at) order by created_at desc) from auth.sessions where user_id=$1' into outp using u;
+ end if;return coalesce(outp,'[]');
+ elsif op='queue' then return (select coalesce(jsonb_agg(to_jsonb(q) order by q.at_time),'[]') from sanek_private.queue q where person=u);
+ elsif op='cancel' then delete from sanek_private.queue where person=u and id=val::uuid;return 'true';
+ end if;
+ select * into r from public.rooms where id=dest and (kind='global' or u=any(members));
+ if not found then raise exception 'Нет доступа';end if;
+ if op in ('bot','revoke') and r.kind='channel' and r.creator=u then
+ delete from sanek_private.bots b where b.dest=extra4.dest;
+ if op='bot' then insert into sanek_private.bots(person,dest) values(u,dest) returning token into k;return to_jsonb(k);end if;
+ elsif op='schedule' and public.can_send(dest) and public.allowed4(dest,true) and length(trim(val)) between 1 and 4000 and at_time between now() and now()+interval '90 days' then
+ perform sanek_private.consume(u,'queue',3600,20);
+ insert into sanek_private.queue(person,dest,body,at_time) values(u,dest,val,at_time);
+ elsif op='vanish' and public.can_send(dest) and public.allowed4(dest,true) and at_time between now()+interval '5 seconds' and now()+interval '7 days' then
+ insert into public.messages(sender,room,body,vanish) values(u,dest,val,at_time);
+ elsif r.kind='channel' and exists(select from public.messages where id=mid and room=dest and (vanish is null or vanish>now())) then
+ if op='comment' and public.allowed4(dest,true) and length(trim(val)) between 1 and 800 then
+ perform sanek_private.consume(u,'comment',60,15);
+ insert into sanek_private.comments(person,mid,body) values(u,mid,val);update public.rooms set updated_at=now() where id=dest;
+ end if;
+ return (select coalesce(jsonb_agg(to_jsonb(t)),'[]') from (select c.body,c.created,p.nick from sanek_private.comments c join public.profiles p on p.id=c.person where c.mid=extra4.mid and not exists(select from public.blocks b where b.owner=u and b.target=c.person) order by c.created desc limit 100)t);
+ else raise exception 'Проверьте параметры';end if;
+ return 'true';
+end $$;
+revoke all on function public.control4(text,uuid,uuid,text,integer,bigint),public.extra4(text,uuid,text,text,bigint,timestamptz),public.tick4(),public.allowed4(uuid,boolean) from public,anon;
+grant execute on function public.control4(text,uuid,uuid,text,integer,bigint),public.extra4(text,uuid,text,text,bigint,timestamptz),public.tick4(),public.allowed4(uuid,boolean) to authenticated;
+
+alter table public.attachments drop constraint if exists attachments_format_check;
+alter table public.attachments add constraint attachments_format_check check(format in ('file','audio/webm','audio/mp4','audio/ogg','video/webm','video/mp4'));
+do $$ begin
+ if exists(select from pg_extension where extname='pg_cron') then
+ perform cron.schedule('sanek-tick4','* * * * *','select public.tick4()');
+ end if;
+end $$;
+create or replace function public.can_send(dest uuid) returns boolean language sql stable security definer set search_path='' as $fn$
+ select public.allowed4(dest,true) and exists(select from public.rooms r where r.id=dest and (kind='global' or auth.uid()=any(members))
+ and (kind<>'channel' or creator=auth.uid())
+ and (title is not null or not exists(select from public.blocks b where b.owner=any(r.members) and b.target=any(r.members))))
+$fn$;
 notify pgrst,'reload schema';
 commit;
+
+
 
