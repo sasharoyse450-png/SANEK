@@ -944,8 +944,43 @@ begin
  end;
  end loop;
 end $$;
+
+
+create table if not exists sanek_private.listeners57(
+ token uuid primary key default gen_random_uuid(),person uuid not null references public.profiles on delete cascade,
+ session_key text not null,expires timestamptz not null,unique(person,session_key));
+revoke all on sanek_private.listeners57 from public,anon,authenticated;
+create index if not exists calls57 on sanek_private.calls55(callee,started);
+create or replace function public.bind57(remove_device boolean default false) returns uuid language plpgsql security definer set search_path='' as $$
+declare u uuid:=auth.uid();s text:=nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'session_id';k uuid;
+begin
+if u is null or s is null then raise exception 'Войдите заново';end if;
+delete from sanek_private.listeners57 where expires<now() or (remove_device and person=u and session_key=s);
+if remove_device then return null;end if;
+if not public.allowed4(null,false) then raise exception 'Недоступно';end if;
+insert into sanek_private.listeners57(person,session_key,expires) values(u,s,now()+interval '30 days')
+on conflict(person,session_key) do update set expires=excluded.expires returning token into k;
+return k;end $$;
+create or replace function public.incoming57(device uuid,after_id bigint default 0) returns jsonb language plpgsql security definer set search_path='' as $$
+declare u uuid;s text;valid boolean;k uuid;m bigint;
+begin
+select person,session_key into u,s from sanek_private.listeners57 where token=device and expires>now();
+if u is null then return null;end if;
+execute 'select exists(select from auth.sessions where user_id=$1 and id=$2)' into valid using u,s::uuid;
+if not valid or exists(select from sanek_private.sanctions where person=u and scope='00000000-0000-0000-0000-000000000000' and kind='ban' and until_at>now()) then return null;end if;
+select c.token into k from sanek_private.calls55 c where c.callee=u and not c.answered and c.started>now()-interval '55 seconds' and not exists(select from public.blocks b where b.owner=u and b.target=c.caller or b.owner=c.caller and b.target=u) order by c.started desc limit 1;
+select max(x.id) into m from public.rooms r join lateral(select id from public.messages where room=r.id and id>after_id and sender<>u and call55 is null and (vanish is null or vanish>now()) order by id desc limit 1)x on true
+where r.members @> array[u] and r.kind<>'saved' and not exists(select from public.preferences where room=r.id and person=u and muted)
+and not exists(select from sanek_private.sanctions where person=u and scope=r.id and kind='ban' and until_at>now())
+and not exists(select from public.activity where room=r.id and person=u and seen>=x.id)
+and (r.title is not null or not exists(select from public.blocks b where b.owner=any(r.members) and b.target=any(r.members)));
+return jsonb_build_object('call',k,'latest',coalesce(m,after_id));
+end $$;
+revoke all on function public.bind57(boolean),public.incoming57(uuid,bigint) from public,anon,authenticated;
+grant execute on function public.bind57(boolean) to authenticated;
+grant execute on function public.incoming57(uuid,bigint) to anon,authenticated;
+
+
+
 notify pgrst,'reload schema';
 commit;
-
-
-

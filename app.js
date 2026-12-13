@@ -1,6 +1,8 @@
 import { createClient } from '@supabase/supabase-js'
 import { icon as I, logo, texture, night } from './visual.js'
 
+const mobile57=navigator.userAgent.includes('SanekAndroid/2')
+const desktop57=navigator.userAgent.includes('SanekWindows/2')&&window.chrome?.webview
 const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo'
 const url = import.meta.env.VITE_SUPABASE_URL,
   key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -254,7 +256,7 @@ actions.reveal = (_, b) => {
   b.title = b.ariaLabel = p.type === 'password' ? 'Показать пароль' : 'Скрыть пароль'
 }
 let signingOut = false
-function endLocalSession() {
+function endLocalSession() {window.sanek57=null;
   signingOut = true
   clearTimeout(markTimer)
   clearTimeout(syncTimer)
@@ -274,7 +276,7 @@ function endLocalSession() {
   } catch {}
   location.replace(location.pathname)
 }
-actions.logout = async () => {
+actions.logout = async () => {if(mobile57&&!demo){await rpc('bind57',{remove_device:true}).catch(()=>{});window.sanek57=null}
   if (!demo && navigator.serviceWorker) {
     try {
       const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription()
@@ -317,6 +319,11 @@ async function start() {
   profiles.set(me, own)
   if (!(await gate5())) return
   await init4()
+  if(mobile57&&!demo){
+   const bind=()=>rpc('bind57').then(device=>{window.sanek57={device,key}}).catch(()=>{window.sanek57=null})
+   bind();setInterval(bind,3600000)
+  }
+  if(desktop57)window.wake57=()=>{poll5();if(!inFlight)schedule()}
   document.addEventListener('pointerdown',unlock52)
  document.addEventListener('keydown',unlock52)
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll5()})
@@ -1437,8 +1444,8 @@ actions.section51=id=>{
  ()=>row('editProfile','Pencil','Изменить профиль')+row('gallery5','Music2','Фото, музыка и их видимость',me)+row('uid41','Copy','Скопировать мой UID')+(demo?row('alternate','Users','Демо · Сменить аккаунт'):row('logout','LogOut','Выйти на этом устройстве','','danger')),
  ()=>row('theme',light?'Moon':'Sun',light?'Тёмная тема':'Светлая тема')+row('pattern','Palette',document.documentElement.classList.contains('plain')?'Вернуть узор чата':'Убрать узор чата')+row('saved','Bookmark','Избранное')+row('history55','Phone','История звонков')+row('queue4','Calendar','Отложенные')+row('stories4','Globe2','Истории')+row('discover5','Megaphone','Рекомендации каналов')+row('archive5','Download','Офлайн-копия'),
  ()=>row('privacy52','Eye','Видимость статуса в сети')+row('sessions4','LockKeyhole','Устройства и сеансы')+row('black','ShieldBan','Чёрный список')+'<p class="hint">Обычные сообщения хранятся на сервере без сквозного шифрования.</p>',
- ()=>`<div id="permissions51">${['Камера','Микрофон','Уведомления'].map((t,i)=>`<button type="button" class="choice" ${act("perm55",i)}>${I(['Camera','Mic','Bell'][i],19)}<span class="grow">${t}</span><small>Проверка…</small>${I("ChevronRight",15)}</button>`).join('')}</div>`+row('quiet52','Music2',localStorage.getItem('quiet52')==='1'?'Включить звук звонка':'Выключить звук звонка')+row('alerts',alerts?'BellOff':'Bell',alerts?'Выключить оповещения вкладки':'Включить оповещения вкладки')+(vapid5?row('push5','Bell','Push личных сообщений'):'')+row('section51','RefreshCw','Обновить статусы','3')+'<p class="hint">Выбери устройство и нажми «Запросить доступ повторно». При проверке камера или микрофон включатся на мгновение без записи. Для показа экрана выбери окно при запуске демонстрации.</p>',
- ()=> (site4.manager?row('panel4','ShieldBan','Администрирование'):'')+(site4.role==='owner'?row('options5','Settings2','Настройки сайта')+row('badge5','Palette','Название и цвет роли'):'')+row('help5','MessageCircle','Поддержка и апелляции')+row('install5','Download','Установить SANEK')+'<p class="hint">SANEK · 5.6</p>'
+ ()=>`<div id="permissions51">${['Камера','Микрофон','Уведомления'].map((t,i)=>`<button type="button" class="choice" ${act("perm55",i)}>${I(['Camera','Mic','Bell'][i],19)}<span class="grow">${t}</span><small>Проверка…</small>${I("ChevronRight",15)}</button>`).join('')}</div>`+(mobile57?row('enable57','Bell','Включить фоновую связь Android'):'')+row('quiet52','Music2',localStorage.getItem('quiet52')==='1'?'Включить звук звонка':'Выключить звук звонка')+row('alerts',alerts?'BellOff':'Bell',alerts?'Выключить оповещения вкладки':'Включить оповещения вкладки')+(vapid5?row('push5','Bell','Push личных сообщений'):'')+row('section51','RefreshCw','Обновить статусы','3')+'<p class="hint">Выбери устройство и нажми «Запросить доступ повторно». При проверке камера или микрофон включатся на мгновение без записи. Для показа экрана выбери окно при запуске демонстрации.</p>',
+ ()=> (site4.manager?row('panel4','ShieldBan','Администрирование'):'')+(site4.role==='owner'?row('options5','Settings2','Настройки сайта')+row('badge5','Palette','Название и цвет роли'):'')+row('help5','MessageCircle','Поддержка и апелляции')+row('install5','Download','Установить SANEK')+'<p class="hint">SANEK · 5.7</p>'
  ]
  popup(sections51()[id][1],row('settings','ArrowLeft','Все настройки')+menu[id](),'prefs51')
  if(+id===3)readPermissions51()
@@ -1910,6 +1917,8 @@ actions.alerts = async () => {
   actions.section51('3')
 }
 function notifyChats(next) {
+  if(desktop57&&!document.hasFocus()&&rooms.length&&next.some(r=>r.unread&&!r.muted&&r.sender!==me&&r.latest>(rooms.find(x=>x.id===r.id)?.latest||0)))window.chrome.webview.postMessage('message')
+  if(desktop57)return
   if (
     !alerts ||
     !document.hidden ||
@@ -3025,10 +3034,11 @@ function ring52(c){
  if(!P(c.sender))people([c.sender]).then(()=>{identify();$('.ava',el).outerHTML=avatar(c.sender)}).catch(()=>{})
  el.oncancel=e=>{e.preventDefault();stop5()}
  document.body.append(el);el.showModal()
+ if(desktop57)window.chrome.webview.postMessage('call')
  c.previousTitle=document.title
  const notify=()=>{
  document.title='☎ Входящий звонок · SANEK'
- if(alerts&&window.Notification?.permission==='granted'&&!c.notice&&(document.hidden||!document.hasFocus())){
+ if(!desktop57&&alerts&&window.Notification?.permission==='granted'&&!c.notice&&(document.hidden||!document.hasFocus())){
  try{c.notice=new Notification('SANEK · Входящий звонок',{body:$('h2',el).textContent,tag:'sanek-call'})
  c.notice.onclick=()=>{window.focus();c.notice.close()}}catch{}
  }
@@ -3036,6 +3046,7 @@ function ring52(c){
  }
  notify();c.repeat=setInterval(notify,2600)
 }
+actions.enable57=()=>{if(window.sanek57)window.ask57=true;else info('Проверьте вход и обновление базы SANEK 5.7')}
 actions.quiet52=()=>{localStorage.setItem('quiet52',localStorage.getItem('quiet52')==='1'?'0':'1');actions.section51('3')}
 
 
@@ -3052,10 +3063,14 @@ function stop5(notify = true,declined=false) {
   if (notify) signal5(c,{end:true,declined}).then(()=>schedule()).catch(()=>info('Не удалось передать завершение вызова'));else schedule()
 }
 actions.hang5 = () => stop5(true,!!call5?.ring)
+actions.mini57=(_,el)=>{const compact=$('#call5').classList.toggle('mini57');el.innerHTML=I(compact?'ChevronRight':'ChevronDown');el.title=compact?'Развернуть звонок':'Свернуть звонок';el.setAttribute('aria-label',el.title)}
 function dock5(c, incoming) {
   const el = document.createElement('div')
   el.id = 'call5'
-  el.innerHTML = `<b>${E(nick(c.sender))} · ${c.screen ? 'Экран' : c.video?'Видео':'Аудио'}</b><small>${incoming ? 'Входящий вызов' : 'Соединение…'}</small><video autoplay playsinline controls hidden></video>${incoming ? R4('answer5', 'Принять', '', 'Check') : ''}${R4('hang5', 'Завершить', '', 'X')}`
+  el.className='stage57'
+  el.setAttribute('role','region')
+  el.setAttribute('aria-label','Звонок')
+  el.innerHTML='<header>'+btn('mini57','ChevronDown','Свернуть звонок')+'<b>'+E(c.screen?'Демонстрация экрана':c.video?'Видеозвонок':'Аудиозвонок')+'</b></header><div class="person57">'+avatar(c.sender)+'<h2>'+E(name(c.sender))+'</h2><small>Соединение…</small></div><video autoplay playsinline controls hidden></video><div class="switch54"><button class="hang57" '+act('hang5')+' aria-label="Завершить звонок">'+I('Phone',26)+'</button></div>'
   document.body.append(el)
   if(incoming){el.hidden=true;ring52(c)}
   c.timer = setTimeout(() => {
@@ -3098,7 +3113,7 @@ async function connect5(c, answer) {
       preview.className='self54';preview.autoplay=true;preview.muted=true;preview.playsInline=true;preview.srcObject=stream
       $('#call5').append(preview)
     }
-    if(!c.screen)$('#call5').insertAdjacentHTML('beforeend','<div class="switch54">'+btn('track54','Mic','Выключить микрофон','audio')+(c.video?btn('track54','Video','Выключить камеру','video'):'')+'</div>')
+    if(!c.screen)$('#call5 .switch54').insertAdjacentHTML('afterbegin',btn('track54','Mic','Выключить микрофон','audio')+(c.video?btn('track54','Video','Выключить камеру','video'):''))
     const pc = (c.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }))
     for (const t of stream.getTracks()) {
       pc.addTrack(t, stream)
@@ -3110,9 +3125,10 @@ async function connect5(c, answer) {
       if (c !== call5) return
       const v = $('#call5 video:not(.self54)')
       v.hidden = false
+      if(c.video||c.screen)$('#call5').classList.add('watch57')
       if(!c.video&&!c.screen)v.className='sound54'
       v.srcObject = e.streams[0]
-      v.play().catch(() => info('Нажмите воспроизведение'))
+      v.play().then(()=>{if(!c.video&&!c.screen)v.hidden=true}).catch(()=>info('Нажмите воспроизведение'))
     }
     pc.onconnectionstatechange = () => {
       if (c !== call5) return
@@ -3164,11 +3180,11 @@ actions.answer5 = async () => {
  silence52(call5);modal.close()
  $('#call5').hidden=false
  $('#call5 small').textContent='Соединение…'
- $('#call5 [data-do=answer5]').remove()
+ 
   await connect5(call5, true)
 }
 async function poll5() {
-  if (polling5) return
+  if (polling5 || (mobile57&&document.hidden&&!call5)) return
   polling5 = true
   try {
     for (const x of await rpc('rtc5')) {
@@ -3320,5 +3336,6 @@ window.addEventListener('pagehide', actions.leave5)
 if (!navigator.onLine && localStorage.getItem('offline5'))
   app.innerHTML = '<div class="boot">SANEK · Офлайн' + primary('read5', 'Открыть копию') + '</div>'
 else start().catch((e) => bootError(message(e)))
+
 
 

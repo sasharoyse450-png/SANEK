@@ -1812,3 +1812,37 @@ dialog.ring52{padding:26px 20px;width:min(370px,94vw);text-align:center}
 .logrow55 small,.msg .log55+small{display:block;font-size:12px;opacity:.8}
 .lost55{color:var(--error)}
 #permissions51 button{width:100%}
+
+/* Private call stage */
+#call5.stage57,dialog.ring52[open]{
+ color:#fff;background:radial-gradient(ellipse at 50% 35%,#443582 0%,#211d42 40%,#101021 88%);border:0;
+ position:fixed;inset:0;margin:auto;box-sizing:border-box;width:100vw;max-width:none;height:100dvh;max-height:none;
+ border-radius:0;padding:24px;overflow:hidden;text-align:center
+}
+#call5.stage57:not([hidden]),dialog.ring52[open]{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px}
+#call5.stage57 header{position:absolute;inset:12px 12px auto;display:flex;gap:14px;align-items:center;background:transparent;z-index:3}
+#call5.stage57 header b{font-size:15px;color:#ece9ff}
+#call5.stage57 .ava,dialog.ring52 .ava{width:clamp(96px,20vh,170px);font-size:44px;box-shadow:0 0 0 12px #fff1,0 0 0 26px #fff1}
+#call5.stage57 h2,dialog.ring52 h2{margin:40px 0 8px;font-size:clamp(22px,4vw,36px);color:white;overflow-wrap:anywhere}
+#call5.stage57 small,dialog.ring52 small,dialog.ring52 .identity h2 + span{font-size:16px;color:#d7d2fa;font-variant-numeric:tabular-nums}
+#call5.stage57 .switch54,dialog.ring52 .buttons52{position:absolute;bottom:max(7%,env(safe-area-inset-bottom));display:flex;align-items:center;gap:18px;z-index:3;justify-content:center}
+#call5.stage57 button{color:white;border-radius:50%;background:#ffffff24;display:grid;place-items:center}
+#call5.stage57 .switch54 button{width:60px;height:60px}
+#call5.stage57 .switch54 .hang57{background:#e53e5b;transform:rotate(135deg)}
+#call5.stage57 button.muted54{background:#fff;color:#231937}
+#call5.stage57 video.sound54{width:240px;height:38px;opacity:.65}
+#call5.stage57 video.self54{position:absolute;right:4%;bottom:23%;width:min(24vw,180px);height:auto;max-height:24vh;border-radius:18px;border:2px solid #fff5;z-index:2}
+#call5.stage57.watch57 video:not(.self54){position:absolute;inset:0;max-height:none;height:100%;width:100%;object-fit:contain;background:#090913}
+#call5.stage57.watch57 .person57{z-index:2;position:absolute;top:10%;background:#121228ad;padding:9px 16px;border-radius:20px}
+#call5.stage57.watch57 .person57 .ava{display:none}
+#call5.stage57.watch57 h2{margin:0;font-size:16px}
+#call5.stage57.mini57{inset:auto 10px 12px auto;width:min(330px,94vw);height:188px;border-radius:22px;gap:4px;padding:8px}
+#call5.stage57.mini57 .ava,#call5.stage57.mini57 video.self54,#call5.stage57.mini57 header b,#call5.stage57.mini57 video.sound54{display:none}
+#call5.stage57.mini57 .switch54 button{width:39px;height:39px}
+#call5.stage57.mini57 h2{margin:0;font-size:17px}
+#call5.stage57.mini57 .person57{max-width:65%;margin-bottom:28px}
+dialog.ring52 .buttons52{width:min(360px,90vw)}
+@media(max-height:550px){#call5.stage57:not(.mini57) .person57 .ava,dialog.ring52 .ava{display:none}#call5.stage57 h2,dialog.ring52 h2{margin:0}dialog.ring52 .identity{margin:0 0 48px}}
+
+
+#call5.stage57 .ava,dialog.ring52 .ava{color:#fff}#call5.stage57 video[hidden]{display:none}
